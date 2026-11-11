@@ -1,0 +1,32 @@
+node_modules
+.DS_Store
+/.cache
+/build
+/app/build
+/public/build/
+/public/_dev
+/app/public/build
+/extensions/*/dist
+.react-router/
+
+# Shopify CLI dev files
+.shopify/*
+.shopify.lock
+
+# Secrets and local data: never commit (see SECURITY.md)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.sqlite
+*.sqlite-journal
+*.db
+# Invoices and other merchant files must never enter the repo
+/uploads/
+/private/
+**/fixtures/private/
+
+# package-lock.json IS committed (reproducible, auditable installs)
+yarn.lock
+pnpm-lock.yaml
