@@ -1,4 +1,4 @@
-# Purchasing Assistant
+# Supercargo
 
 An embedded Shopify app for merchants who buy stock from suppliers. It reads Shopify's native purchase orders
 and stock levels and helps with three jobs:

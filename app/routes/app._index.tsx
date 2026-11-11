@@ -13,7 +13,7 @@ export default function Index() {
   const { shop } = useLoaderData<typeof loader>();
 
   return (
-    <s-page heading="Purchasing Assistant">
+    <s-page heading="Supercargo">
       <s-section heading="Installed">
         <s-paragraph>
           Connected to {shop}. Suppliers, purchase orders and invoice checks
