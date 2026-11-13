@@ -18,14 +18,29 @@ Ours (every table has `shopId`):
 
 | Model | Key fields | Notes |
 |---|---|---|
-| Shop | domain, installedAt | One row per installed store |
-| Supplier | name, email, leadTimeDays, matchNames | Shopify has no supplier emails; `matchNames` maps vendor and PO supplier spellings |
-| SupplierItem | inventoryItemId, supplierSku, packSize, leadTimeOverride | |
+| Shop | domain, installedAt | One row per installed store, created on the first authenticated request |
+| Supplier | name, email, leadTimeDays | Shopify has no supplier emails |
+| SupplierAlias | supplierId, name | Other spellings of a supplier's name (vendor field, PO supplier name), stored normalised; one spelling maps to one supplier per shop |
+| SupplierItem | supplierId, inventoryItemId, supplierSku, packSize, leadTimeOverrideDays | One supplier per inventory item for now |
 | Invoice | invoiceNo, status, poId, model, costUsd | `model`/`costUsd` record which model read it and what it cost |
 | InvoiceLine | qtyInvoiced, unitPrice, confidence, flag, poLineId | `flag`: none, qty, price, unmatched, low_confidence; set by code only |
 | Dispatch | poId, status, eta, tokenHash, supplierNote, expiresAt | Only the token's hash is stored |
 | ReorderRun / ReorderLine | coverDays; dailySales, onHand, incoming, suggestedQty, finalQty | The merchant's edit is kept next to the suggestion |
-| AuditEntry | actor, action, before, after | Every write and approval |
+| AuditEntry | actor, action, entityType, entityId, before, after | Every write and approval; append-only |
+
+### Shop scoping
+One shop must never see or change another shop's rows. Three layers enforce it:
+1. **One access path.** `app/lib/shop-data.ts` is the only module that queries these tables. `shopData(db, { shopId, actor })`
+   returns the read and write functions, and each one filters by `shopId`. An id from another shop behaves like an id
+   that doesn't exist. Routes get this object from `authenticateShop(request)` in `app/shop.server.ts`.
+   The layout route only authenticates; each route that reads or writes data calls `authenticateShop`.
+2. **The database.** Child tables reference their parent with a composite foreign key that includes `shopId`
+   (`(supplierId, shopId) → Supplier(id, shopId)`), so a row can't point at another shop's parent even if code bypasses layer 1.
+   Everything cascades from `Shop`, so deleting a shop removes all of its data.
+3. **Tests.** `app/lib/shop-data.test.ts` runs against a real SQLite database built from the migration files and proves
+   that a second shop can't read, modify or delete the first shop's rows. A new table gets the same tests.
+
+Every write goes through a transaction that also stores an `AuditEntry`, so a change and its record succeed or fail together.
 
 Shopify's (read through the API, not copied): InventoryItem (sku, vendor, unitCost, stock per location),
 PurchaseOrder and its line items (totalQuantity, unitCost, supplierSku), transfers → shipments → shipment

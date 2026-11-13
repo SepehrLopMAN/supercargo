@@ -1,0 +1,21 @@
+import prisma from "./db.server";
+import { ensureShop, shopData } from "./lib/shop-data";
+import { authenticate } from "./shopify.server";
+
+/**
+ * Authenticates an admin request and returns, next to Shopify's own context, the store's Shop
+ * row and the data access object scoped to it. Routes under /app use this instead of calling
+ * `authenticate.admin` directly, so every route gets its data through the shop scope.
+ *
+ * The Shop row is created here on the first authenticated request. Sibling loaders run in
+ * parallel, so each one calls this rather than relying on a parent route to have done it.
+ */
+export async function authenticateShop(request: Request) {
+  const context = await authenticate.admin(request);
+  const shop = await ensureShop(prisma, context.session.shop);
+  const data = shopData(prisma, {
+    shopId: shop.id,
+    actor: `user:${context.sessionToken.sub}`,
+  });
+  return { ...context, shop, data };
+}

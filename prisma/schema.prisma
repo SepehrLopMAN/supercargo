@@ -14,21 +14,121 @@ datasource db {
 }
 
 model Session {
-  id            String    @id
-  shop          String
-  state         String
-  isOnline      Boolean   @default(false)
-  scope         String?
-  expires       DateTime?
-  accessToken   String
-  userId        BigInt?
-  firstName     String?
-  lastName      String?
-  email         String?
-  accountOwner  Boolean   @default(false)
-  locale        String?
-  collaborator  Boolean?  @default(false)
-  emailVerified Boolean?  @default(false)
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
   refreshToken        String?
   refreshTokenExpires DateTime?
+}
+
+// ---------------------------------------------------------------------------
+// App data. Every model below belongs to exactly one Shop and carries `shopId`.
+// Access goes through app/lib/shop-data.ts, which requires a shop for every query.
+// Child tables reference their parent with a composite key that includes `shopId`,
+// so the database itself rejects a row that points at another shop's parent.
+// ---------------------------------------------------------------------------
+
+model Shop {
+  id          String   @id @default(cuid())
+  // The store's permanent *.myshopify.com domain, lower case.
+  domain      String   @unique
+  installedAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  suppliers       Supplier[]
+  supplierAliases SupplierAlias[]
+  supplierItems   SupplierItem[]
+  auditEntries    AuditEntry[]
+}
+
+model Supplier {
+  id           String   @id @default(cuid())
+  shopId       String
+  name         String
+  // Shopify stores no supplier email; the merchant adds it here.
+  email        String?
+  leadTimeDays Int?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  shop    Shop            @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  aliases SupplierAlias[]
+  items   SupplierItem[]
+
+  @@unique([shopId, name])
+  // Target of the composite foreign keys on child tables.
+  @@unique([id, shopId])
+}
+
+// Other spellings of a supplier's name (the product vendor field, the supplier name on a
+// purchase order). Stored normalised, so a lookup is one indexed equality match.
+model SupplierAlias {
+  id         String   @id @default(cuid())
+  shopId     String
+  supplierId String
+  name       String
+  createdAt  DateTime @default(now())
+
+  shop     Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  supplier Supplier @relation(fields: [supplierId, shopId], references: [id, shopId], onDelete: Cascade)
+
+  // One spelling maps to one supplier within a shop.
+  @@unique([shopId, name])
+  @@index([supplierId, shopId])
+}
+
+// What a supplier provides: links a Shopify inventory item to a supplier.
+model SupplierItem {
+  id                   String   @id @default(cuid())
+  shopId               String
+  supplierId           String
+  // Shopify global ID, e.g. gid://shopify/InventoryItem/123
+  inventoryItemId      String
+  supplierSku          String?
+  packSize             Int      @default(1)
+  leadTimeOverrideDays Int?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  shop     Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  supplier Supplier @relation(fields: [supplierId, shopId], references: [id, shopId], onDelete: Cascade)
+
+  // One supplier per inventory item for now. Relaxing this later is a simple migration;
+  // tightening it later would not be.
+  @@unique([shopId, inventoryItemId])
+  @@index([supplierId, shopId])
+}
+
+// Append-only record of every write and approval. There is no update or delete path in the
+// data layer; rows go away only when the shop itself is deleted.
+model AuditEntry {
+  id         String   @id @default(cuid())
+  shopId     String
+  // Who did it: "user:<Shopify user id>", "system" or "webhook:<topic>".
+  actor      String
+  // What happened, as "<entity>.<verb>", e.g. "supplier.update".
+  action     String
+  entityType String?
+  entityId   String?
+  before     Json?
+  after      Json?
+  createdAt  DateTime @default(now())
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, createdAt])
+  @@index([shopId, entityType, entityId])
 }
