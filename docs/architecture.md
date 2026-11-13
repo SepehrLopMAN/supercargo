@@ -46,6 +46,22 @@ Shopify's (read through the API, not copied): InventoryItem (sku, vendor, unitCo
 PurchaseOrder and its line items (totalQuantity, unitCost, supplierSku), transfers → shipments → shipment
 line items (acceptedQuantity, rejectedQuantity, unreceivedQuantity), orders (quantities for sales velocity).
 
+## Webhooks and data deletion
+Routes verify the HMAC with `authenticate.webhook` (an invalid signature gets a 401 from the library) and call
+`handleShopWebhook` in `app/lib/webhooks.ts`, which decides what happens to stored data:
+
+| Topic | Effect |
+|---|---|
+| `app/uninstalled` | Deletes the store's sessions, its `Shop` row and, by cascade, every row it owns. A store that reinstalls starts empty. |
+| `shop/redact` | The same deletion. Normally finds nothing left, because the uninstall already ran. |
+| `customers/data_request`, `customers/redact` | Nothing to return or erase: the app stores no customer or order data. A table that ever holds customer data must be handled here. |
+
+- Handlers are safe to repeat; Shopify retries webhooks and can deliver one twice.
+- An uninstall webhook triggered before the store's current install (a delayed delivery after a reinstall) is
+  ignored, so it can't wipe the new install. `shop/redact` is always carried out.
+- Each webhook writes one log line with the topic, shop, webhook id and outcome. Payloads are never logged:
+  compliance payloads contain customer emails and phone numbers.
+
 ## Shopify API access
 `app/lib/shopify/` is the only code that queries the Admin GraphQL API. A route passes it the `graphql`
 function of its authenticated admin context.

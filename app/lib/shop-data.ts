@@ -138,6 +138,41 @@ export async function ensureShop(
   });
 }
 
+export interface DeletedShopData {
+  /** False when there was nothing left to delete, e.g. a repeated webhook. */
+  shopDeleted: boolean;
+  sessionsDeleted: number;
+}
+
+/**
+ * Deletes everything stored for a store: its Shop row, every row that belongs to it (the
+ * tables cascade from Shop) and its Shopify sessions. Used on uninstall and on Shopify's
+ * `shop/redact` request. Safe to repeat.
+ */
+export async function deleteShopData(
+  db: PrismaClient,
+  domain: string,
+): Promise<DeletedShopData> {
+  const normalized = normalizeShopDomain(domain);
+  const [shops, sessions] = await db.$transaction([
+    db.shop.deleteMany({ where: { domain: normalized } }),
+    db.session.deleteMany({ where: { shop: normalized } }),
+  ]);
+  return { shopDeleted: shops.count > 0, sessionsDeleted: sessions.count };
+}
+
+/** When the store's current install began, or null if the app holds no Shop row for it. */
+export async function shopInstalledAt(
+  db: PrismaClient,
+  domain: string,
+): Promise<Date | null> {
+  const shop = await db.shop.findUnique({
+    where: { domain: normalizeShopDomain(domain) },
+    select: { installedAt: true },
+  });
+  return shop?.installedAt ?? null;
+}
+
 export interface ShopScope {
   /** `Shop.id` of the store this request acts for. */
   shopId: string;
