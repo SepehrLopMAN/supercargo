@@ -19,7 +19,8 @@ module.exports = {
     commonjs: true,
     es6: true,
   },
-  ignorePatterns: ["!**/.server", "!**/.client"],
+  // app/types holds GraphQL codegen output.
+  ignorePatterns: ["!**/.server", "!**/.client", "app/types/"],
 
   // Base config
   extends: ["eslint:recommended"],

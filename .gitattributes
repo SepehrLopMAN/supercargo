@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.ico binary
 *.png binary
+
+# GraphQL codegen output: collapsed in diffs, not counted in language statistics.
+app/types/** linguist-generated=true

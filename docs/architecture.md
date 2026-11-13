@@ -46,6 +46,32 @@ Shopify's (read through the API, not copied): InventoryItem (sku, vendor, unitCo
 PurchaseOrder and its line items (totalQuantity, unitCost, supplierSku), transfers → shipments → shipment
 line items (acceptedQuantity, rejectedQuantity, unreceivedQuantity), orders (quantities for sales velocity).
 
+## Shopify API access
+`app/lib/shopify/` is the only code that queries the Admin GraphQL API. A route passes it the `graphql`
+function of its authenticated admin context.
+
+| Module | Reads |
+|---|---|
+| `client.ts` | `runQuery` (one query, typed errors, throttle retries) and `fetchAll` (a connection to its end) |
+| `purchase-orders.ts` | Purchase orders with all their lines |
+| `shipments.ts` | Transfers → shipments → shipment lines for a purchase order, and received totals per item |
+| `inventory.ts` | Inventory items by ID: SKU, vendor, unit cost, stock per location |
+
+- **Typed queries.** Queries are `#graphql` strings. `npm run graphql-codegen` validates them against the
+  2026-10 schema and writes their result types to `app/types/` (committed, except the schema dump). Run it
+  after changing a query; an unknown field fails the command. Modules map responses to their own small
+  types, so the rest of the app never depends on Shopify's shapes.
+- **Errors.** Every failure is a `ShopifyApiError` subclass: `ShopifyThrottledError` (still throttled after
+  the retries), `ShopifyAccessError` (missing scope), `ShopifyGraphqlError`, `ShopifyResponseError` (no data,
+  malformed value, object not found) and `ShopifyLimitError`.
+- **Throttling.** A throttled query waits for the time the response's cost data says the bucket needs,
+  bounded to 1–10 seconds, and is tried up to 4 times in total.
+- **Pagination.** Connections are read to the end. Nested connections that overflow are continued with
+  follow-up queries. Nothing is silently truncated: a connection the code can't finish throws.
+- **Query cost.** Page sizes keep a query's requested cost under Shopify's 1,000-point single-query limit,
+  which is why shipments are read level by level instead of in one nested query.
+- **Money** stays a decimal string with its currency, as Shopify sends it.
+
 ## Platform facts that shape the design (verified on a development store, API 2026-10)
 - `inventoryPurchaseOrders` returns line items with quantity, unit cost and supplier SKU. Received quantities
   live on transfer shipment lines, not on the purchase order.

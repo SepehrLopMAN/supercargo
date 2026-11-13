@@ -30,3 +30,7 @@ node_modules
 # package-lock.json IS committed (reproducible, auditable installs)
 yarn.lock
 pnpm-lock.yaml
+
+# GraphQL codegen: the generated types are committed, the schema dump (7 MB) is not.
+# Regenerate both with `npm run graphql-codegen`.
+/app/types/*.schema.json
