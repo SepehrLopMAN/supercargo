@@ -1,5 +1,6 @@
 import prisma from "./db.server";
 import { ensureShop, shopData } from "./lib/shop-data";
+import type { AdminGraphql } from "./lib/shopify/client";
 import { authenticate } from "./shopify.server";
 
 /**
@@ -17,5 +18,8 @@ export async function authenticateShop(request: Request) {
     shopId: shop.id,
     actor: `user:${context.sessionToken.sub}`,
   });
-  return { ...context, shop, data };
+  // The typed entry point for the modules in app/lib/shopify/.
+  const graphql: AdminGraphql = (query, options) =>
+    context.admin.graphql(query, options);
+  return { ...context, shop, data, graphql };
 }

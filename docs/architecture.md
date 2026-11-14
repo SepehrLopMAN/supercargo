@@ -46,6 +46,17 @@ Shopify's (read through the API, not copied): InventoryItem (sku, vendor, unitCo
 PurchaseOrder and its line items (totalQuantity, unitCost, supplierSku), transfers → shipments → shipment
 line items (acceptedQuantity, rejectedQuantity, unreceivedQuantity), orders (quantities for sales velocity).
 
+## Pages
+| Route | Shows | Logic |
+|---|---|---|
+| `/app/purchase-orders` | Purchase orders, newest first, 20 per page; per line: ordered, accepted, rejected, in transit, not shipped | `app/lib/receiving.ts` (pure join of an order and its shipments), `app/lib/purchase-orders-page.ts` (paging, row building, error mapping) |
+
+**Received state.** A purchase order's own status never becomes "received", so `deriveReceiving` works it out
+from shipment lines, which are keyed by inventory item. When an order lists one item on several lines, received
+units fill those lines in order and any surplus is shown as over-received on the last. Items that arrived
+without being on the order are reported, not dropped. Shipments are fetched only for the orders on the visible
+page. A Shopify API failure is shown on the page as a plain-language message; nothing is partially rendered.
+
 ## Webhooks and data deletion
 Routes verify the HMAC with `authenticate.webhook` (an invalid signature gets a 401 from the library) and call
 `handleShopWebhook` in `app/lib/webhooks.ts`, which decides what happens to stored data:
