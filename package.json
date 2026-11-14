@@ -42,7 +42,7 @@
     "vite-tsconfig-paths": "^5.1.4"
   },
   "devDependencies": {
-    "@shopify/api-codegen-preset": "^1.2.0",
+    "@shopify/api-codegen-preset": "^3.0.1",
     "@shopify/app-bridge-types": "0.7.4",
     "@shopify/cli": "5.0.1",
     "@shopify/polaris-types": "^2.0.0",
@@ -70,7 +70,16 @@
   },
   "overrides": {
     "p-map": "^4.0.0",
-    "qs": "^6.16.0"
+    "qs": "^6.16.0",
+    "@graphql-tools/utils": "^12.1.0",
+    "lodash": "^4.18.1",
+    "deepmerge-ts": "^8.0.2",
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "^11.0.8"
+    },
+    "graphql-config": {
+      "minimatch": "^11.0.8"
+    }
   },
   "description": "Shopify app for small merchants: supplier purchase orders, invoice checking and reorder suggestions.",
   "allowScripts": {
