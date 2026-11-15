@@ -6,6 +6,7 @@
 
 import type {
   PurchaseOrderLinesQuery,
+  PurchaseOrderSuppliersQuery,
   PurchaseOrdersQuery,
 } from "../../types/admin.generated.d.ts";
 import { fetchAll, nextCursor, runQuery, toMoney } from "./client.ts";
@@ -180,4 +181,54 @@ export async function listPurchaseOrders(
     });
   }
   return orders;
+}
+
+const SUPPLIER_NAMES_PER_PAGE = 250;
+// 5,000 orders. Past that the read stops with a ShopifyLimitError instead of spending the
+// store's API budget on a list of names.
+const SUPPLIER_NAMES_MAX_PAGES = 20;
+
+const PURCHASE_ORDER_SUPPLIERS = `#graphql
+  query PurchaseOrderSuppliers($first: Int!, $after: String) {
+    inventoryPurchaseOrders(first: $first, after: $after) {
+      nodes {
+        origin {
+          supplierName
+        }
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+    }
+  }
+`;
+
+/**
+ * The supplier name of every purchase order that has one, one entry per order (so a name
+ * repeats as often as it was ordered from). Much cheaper than `listPurchaseOrders` when only
+ * the names are needed.
+ */
+export async function listPurchaseOrderSupplierNames(
+  graphql: AdminGraphql,
+  options: RunOptions = {},
+): Promise<string[]> {
+  const nodes = await fetchAll(
+    "Purchase order suppliers",
+    async (after) => {
+      const data = await runQuery<PurchaseOrderSuppliersQuery>(
+        graphql,
+        PURCHASE_ORDER_SUPPLIERS,
+        { first: SUPPLIER_NAMES_PER_PAGE, after },
+        options,
+      );
+      return data.inventoryPurchaseOrders;
+    },
+    { maxPages: SUPPLIER_NAMES_MAX_PAGES },
+  );
+  return nodes.flatMap((node) => {
+    const value: unknown = node.origin?.supplierName;
+    const name = typeof value === "string" ? value.trim() : "";
+    return name.length > 0 ? [name] : [];
+  });
 }

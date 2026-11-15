@@ -17,12 +17,16 @@ import {
 } from "./client.ts";
 import type { AdminGraphql } from "./client.ts";
 import { getInventoryItems } from "./inventory.ts";
-import { listPurchaseOrders } from "./purchase-orders.ts";
+import {
+  listPurchaseOrderSupplierNames,
+  listPurchaseOrders,
+} from "./purchase-orders.ts";
 import {
   listShipmentsForPurchaseOrder,
   receivedByInventoryItem,
 } from "./shipments.ts";
 import type { Shipment } from "./shipments.ts";
+import { listProductVendors } from "./vendors.ts";
 
 interface Call {
   operation: string;
@@ -662,5 +666,151 @@ describe("getInventoryItems", () => {
       getInventoryItems(graphql, [gid(1)]),
       ShopifyLimitError,
     );
+  });
+});
+
+describe("listProductVendors", () => {
+  test("reads every page and leaves out blank vendors", async () => {
+    const { graphql, calls } = fakeGraphql({
+      ProductVendors: [
+        {
+          data: {
+            productVendors: {
+              nodes: ["Acme Trading", "", "Borealis Paper"],
+              pageInfo: page(true, "cursor-1"),
+            },
+          },
+        },
+        {
+          data: {
+            productVendors: {
+              nodes: ["   ", "Cedar & Co"],
+              pageInfo: page(false),
+            },
+          },
+        },
+      ],
+    });
+    assert.deepEqual(await listProductVendors(graphql, noSleep), [
+      "Acme Trading",
+      "Borealis Paper",
+      "Cedar & Co",
+    ]);
+    assert.deepEqual(
+      calls.map((call) => call.variables.after),
+      [null, "cursor-1"],
+    );
+  });
+
+  test("a store without vendors gives an empty list", async () => {
+    const { graphql } = fakeGraphql({
+      ProductVendors: [
+        { data: { productVendors: null } },
+        {
+          data: {
+            productVendors: { nodes: [], pageInfo: page(false) },
+          },
+        },
+      ],
+    });
+    assert.deepEqual(await listProductVendors(graphql, noSleep), []);
+    assert.deepEqual(await listProductVendors(graphql, noSleep), []);
+  });
+
+  test("a missing permission surfaces as an access error", async () => {
+    const { graphql } = fakeGraphql({
+      ProductVendors: [
+        {
+          errors: [
+            {
+              message: "Access denied for productVendors field.",
+              extensions: { code: "ACCESS_DENIED" },
+            },
+          ],
+        },
+      ],
+    });
+    await assert.rejects(
+      listProductVendors(graphql, noSleep),
+      ShopifyAccessError,
+    );
+  });
+});
+
+describe("listPurchaseOrderSupplierNames", () => {
+  test("returns one name per order that has a supplier", async () => {
+    const names = (
+      list: (string | null)[],
+      next: boolean,
+      cursor?: string,
+    ) => ({
+      data: {
+        inventoryPurchaseOrders: {
+          nodes: list.map((supplierName) =>
+            supplierName === null
+              ? { origin: null }
+              : { origin: { supplierName } },
+          ),
+          pageInfo: page(next, cursor ?? null),
+        },
+      },
+    });
+    const { graphql, calls } = fakeGraphql({
+      PurchaseOrderSuppliers: [
+        names(["Acme Trading", null, "  "], true, "cursor-1"),
+        names([" Acme Trading ", "Borealis Paper"], false),
+      ],
+    });
+    assert.deepEqual(await listPurchaseOrderSupplierNames(graphql, noSleep), [
+      "Acme Trading",
+      "Acme Trading",
+      "Borealis Paper",
+    ]);
+    assert.deepEqual(
+      calls.map((call) => call.variables),
+      [
+        { first: 250, after: null },
+        { first: 250, after: "cursor-1" },
+      ],
+    );
+  });
+
+  test("ignores a supplier name that is not text", async () => {
+    const { graphql } = fakeGraphql({
+      PurchaseOrderSuppliers: [
+        {
+          data: {
+            inventoryPurchaseOrders: {
+              nodes: [
+                { origin: { supplierName: 42 } },
+                { origin: { supplierName: "Acme" } },
+              ],
+              pageInfo: page(false),
+            },
+          },
+        },
+      ],
+    });
+    assert.deepEqual(await listPurchaseOrderSupplierNames(graphql, noSleep), [
+      "Acme",
+    ]);
+  });
+
+  test("stops with a limit error rather than read an unbounded number of orders", async () => {
+    const { graphql, calls } = fakeGraphql({
+      PurchaseOrderSuppliers: Array.from({ length: 25 }, (_, i) => ({
+        data: {
+          inventoryPurchaseOrders: {
+            nodes: [{ origin: { supplierName: "Acme" } }],
+            pageInfo: page(true, `cursor-${i}`),
+          },
+        },
+      })),
+    });
+    await assert.rejects(
+      listPurchaseOrderSupplierNames(graphql, noSleep),
+      ShopifyLimitError,
+    );
+    assert.equal(calls.length, 20);
   });
 });

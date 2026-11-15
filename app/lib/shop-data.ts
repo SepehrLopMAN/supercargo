@@ -186,6 +186,11 @@ export interface SupplierInput {
   leadTimeDays?: number | null;
 }
 
+export interface NewSupplierInput extends SupplierInput {
+  /** Other spellings of the name to save with the supplier, e.g. as written on orders. */
+  aliases?: string[];
+}
+
 export interface SupplierItemInput {
   supplierId: string;
   /** Shopify global ID: gid://shopify/InventoryItem/<number> */
@@ -282,10 +287,19 @@ export function shopData(db: PrismaClient, scope: ShopScope) {
       });
     },
 
+    /** Like `list`, with every saved spelling of each supplier's name. */
+    listWithAliases() {
+      return db.supplier.findMany({
+        where: { shopId },
+        orderBy: { name: "asc" },
+        include: { aliases: { orderBy: { name: "asc" } } },
+      });
+    },
+
     get(id: string) {
       return db.supplier.findFirst({
         where: { id, shopId },
-        include: { aliases: true },
+        include: { aliases: { orderBy: { name: "asc" } } },
       });
     },
 
@@ -298,8 +312,18 @@ export function shopData(db: PrismaClient, scope: ShopScope) {
       return alias?.supplier ?? null;
     },
 
-    async create(input: SupplierInput): Promise<Supplier> {
+    async create(input: NewSupplierInput): Promise<Supplier> {
       const name = cleanName(input.name, "name");
+      const ownAlias = normalizeSupplierName(name);
+      const extraAliases = [
+        ...new Set(
+          (input.aliases ?? []).map((alias) =>
+            normalizeSupplierName(cleanName(alias, "alias")),
+          ),
+        ),
+      ]
+        .filter((alias) => alias !== ownAlias)
+        .sort();
       const email = cleanEmail(input.email);
       const leadTimeDays = cleanInt(
         input.leadTimeDays,
@@ -311,18 +335,19 @@ export function shopData(db: PrismaClient, scope: ShopScope) {
         const supplier = await tx.supplier.create({
           data: { shopId, name, email, leadTimeDays },
         });
-        await tx.supplierAlias.create({
-          data: {
-            shopId,
-            supplierId: supplier.id,
-            name: normalizeSupplierName(name),
-          },
-        });
+        for (const alias of [ownAlias, ...extraAliases]) {
+          await tx.supplierAlias.create({
+            data: { shopId, supplierId: supplier.id, name: alias },
+          });
+        }
         await writeAudit(tx, {
           action: "supplier.create",
           entityType: "Supplier",
           entityId: supplier.id,
-          after: supplierSnapshot(supplier),
+          after:
+            extraAliases.length > 0
+              ? { ...supplierSnapshot(supplier), aliases: extraAliases }
+              : supplierSnapshot(supplier),
         });
         return supplier;
       });
@@ -403,6 +428,41 @@ export function shopData(db: PrismaClient, scope: ShopScope) {
           entityType: "Supplier",
           entityId: id,
           after: { alias },
+        });
+      });
+    },
+
+    /**
+     * Records several spellings at once, all or none. Known spellings of this supplier are
+     * skipped; one that belongs to another supplier fails the whole call.
+     */
+    async addAliases(id: string, names: string[]): Promise<void> {
+      const aliases = [
+        ...new Set(
+          names.map((name) => normalizeSupplierName(cleanName(name, "alias"))),
+        ),
+      ].sort();
+      return write("Another supplier already uses this name", async (tx) => {
+        await requireSupplier(tx, id);
+        const added: string[] = [];
+        for (const alias of aliases) {
+          const taken = await tx.supplierAlias.findFirst({
+            where: { shopId, name: alias },
+          });
+          if (taken?.supplierId === id) continue;
+          if (taken)
+            throw new ConflictError("Another supplier already uses this name");
+          await tx.supplierAlias.create({
+            data: { shopId, supplierId: id, name: alias },
+          });
+          added.push(alias);
+        }
+        if (added.length === 0) return; // nothing to write, nothing to audit
+        await writeAudit(tx, {
+          action: "supplier.alias.add",
+          entityType: "Supplier",
+          entityId: id,
+          after: { aliases: added },
         });
       });
     },

@@ -45,6 +45,14 @@ export type PurchaseOrderLinesQuery = { inventoryPurchaseOrder?: AdminTypes.Mayb
         & { unitCost?: AdminTypes.Maybe<Pick<AdminTypes.MoneyV2, 'amount' | 'currencyCode'>>, inventoryItem?: AdminTypes.Maybe<Pick<AdminTypes.InventoryItem, 'id'>> }
       )>, pageInfo: Pick<AdminTypes.PageInfo, 'hasNextPage' | 'endCursor'> } }> };
 
+export type PurchaseOrderSuppliersQueryVariables = AdminTypes.Exact<{
+  first: AdminTypes.Scalars['Int']['input'];
+  after?: AdminTypes.InputMaybe<AdminTypes.Scalars['String']['input']>;
+}>;
+
+
+export type PurchaseOrderSuppliersQuery = { inventoryPurchaseOrders: { nodes: Array<{ origin?: AdminTypes.Maybe<Pick<AdminTypes.InventorySupplierSnapshot, 'supplierName'>> }>, pageInfo: Pick<AdminTypes.PageInfo, 'hasNextPage' | 'endCursor'> } };
+
 export type PurchaseOrderTransfersQueryVariables = AdminTypes.Exact<{
   id: AdminTypes.Scalars['ID']['input'];
   first: AdminTypes.Scalars['Int']['input'];
@@ -79,13 +87,26 @@ export type ShipmentLinesQuery = { inventoryShipment?: AdminTypes.Maybe<{ lineIt
         & { inventoryItem?: AdminTypes.Maybe<Pick<AdminTypes.InventoryItem, 'id'>> }
       )>, pageInfo: Pick<AdminTypes.PageInfo, 'hasNextPage' | 'endCursor'> }> }> };
 
+export type ProductVendorsQueryVariables = AdminTypes.Exact<{
+  first: AdminTypes.Scalars['Int']['input'];
+  after?: AdminTypes.InputMaybe<AdminTypes.Scalars['String']['input']>;
+}>;
+
+
+export type ProductVendorsQuery = { productVendors?: AdminTypes.Maybe<(
+    Pick<AdminTypes.StringConnection, 'nodes'>
+    & { pageInfo: Pick<AdminTypes.PageInfo, 'hasNextPage' | 'endCursor'> }
+  )> };
+
 interface GeneratedQueryTypes {
   "#graphql\n  query InventoryItems($ids: [ID!]!, $locations: Int!) {\n    nodes(ids: $ids) {\n      __typename\n      ... on InventoryItem {\n        id\n        sku\n        tracked\n        unitCost {\n          amount\n          currencyCode\n        }\n        variant {\n          id\n          displayName\n          product {\n            id\n            vendor\n          }\n        }\n        inventoryLevels(first: $locations) {\n          nodes {\n            location {\n              id\n              name\n            }\n            quantities(names: [\"available\", \"on_hand\", \"incoming\"]) {\n              name\n              quantity\n            }\n          }\n          pageInfo {\n            hasNextPage\n          }\n        }\n      }\n    }\n  }\n": {return: InventoryItemsQuery, variables: InventoryItemsQueryVariables},
   "#graphql\n  query PurchaseOrders($first: Int!, $after: String, $lines: Int!) {\n    inventoryPurchaseOrders(first: $first, after: $after) {\n      nodes {\n        id\n        name\n        status\n        currency\n        dateCreated\n        orderedAt\n        origin {\n          supplierName\n        }\n        lineItems(first: $lines) {\n          nodes {\n            id\n            title\n            variantTitle\n            supplierSku\n            totalQuantity\n            unitCost {\n              amount\n              currencyCode\n            }\n            inventoryItem {\n              id\n            }\n          }\n          pageInfo {\n            hasNextPage\n            endCursor\n          }\n        }\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n": {return: PurchaseOrdersQuery, variables: PurchaseOrdersQueryVariables},
   "#graphql\n  query PurchaseOrderLines($id: ID!, $first: Int!, $after: String) {\n    inventoryPurchaseOrder(id: $id) {\n      lineItems(first: $first, after: $after) {\n        nodes {\n          id\n          title\n          variantTitle\n          supplierSku\n          totalQuantity\n          unitCost {\n            amount\n            currencyCode\n          }\n          inventoryItem {\n            id\n          }\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }\n": {return: PurchaseOrderLinesQuery, variables: PurchaseOrderLinesQueryVariables},
+  "#graphql\n  query PurchaseOrderSuppliers($first: Int!, $after: String) {\n    inventoryPurchaseOrders(first: $first, after: $after) {\n      nodes {\n        origin {\n          supplierName\n        }\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n": {return: PurchaseOrderSuppliersQuery, variables: PurchaseOrderSuppliersQueryVariables},
   "#graphql\n  query PurchaseOrderTransfers($id: ID!, $first: Int!, $after: String, $shipments: Int!) {\n    inventoryPurchaseOrder(id: $id) {\n      transfers(first: $first, after: $after) {\n        nodes {\n          id\n          name\n          status\n          shipments(first: $shipments) {\n            nodes {\n              id\n              name\n              status\n            }\n            pageInfo {\n              hasNextPage\n              endCursor\n            }\n          }\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }\n": {return: PurchaseOrderTransfersQuery, variables: PurchaseOrderTransfersQueryVariables},
   "#graphql\n  query TransferShipments($id: ID!, $first: Int!, $after: String) {\n    inventoryTransfer(id: $id) {\n      shipments(first: $first, after: $after) {\n        nodes {\n          id\n          name\n          status\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }\n": {return: TransferShipmentsQuery, variables: TransferShipmentsQueryVariables},
   "#graphql\n  query ShipmentLines($id: ID!, $first: Int!, $after: String) {\n    inventoryShipment(id: $id) {\n      lineItems(first: $first, after: $after) {\n        nodes {\n          id\n          quantity\n          acceptedQuantity\n          rejectedQuantity\n          unreceivedQuantity\n          inventoryItem {\n            id\n          }\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }\n": {return: ShipmentLinesQuery, variables: ShipmentLinesQueryVariables},
+  "#graphql\n  query ProductVendors($first: Int!, $after: String) {\n    productVendors(first: $first, after: $after) {\n      nodes\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n": {return: ProductVendorsQuery, variables: ProductVendorsQueryVariables},
 }
 
 interface GeneratedMutationTypes {

@@ -108,6 +108,78 @@ describe("suppliers", () => {
     );
   });
 
+  test("create saves extra spellings as aliases and audits them", async () => {
+    const data = await newShop();
+    const supplier = await data.suppliers.create({
+      name: "Acme Trading",
+      aliases: ["ACME Trading Ltd", " acme  trading ", "Acme UK", "acme uk"],
+    });
+
+    const [listed] = await data.suppliers.listWithAliases();
+    assert.equal(listed.id, supplier.id);
+    assert.deepEqual(
+      listed.aliases.map((alias) => alias.name),
+      ["acme trading", "acme trading ltd", "acme uk"],
+    );
+    assert.equal((await data.suppliers.findByName("Acme UK"))?.id, supplier.id);
+
+    const [entry] = await data.audit.list({ entityId: supplier.id });
+    assert.deepEqual(entry.after, {
+      name: "Acme Trading",
+      email: null,
+      leadTimeDays: null,
+      aliases: ["acme trading ltd", "acme uk"],
+    });
+  });
+
+  test("create fails as a whole when a spelling belongs to another supplier", async () => {
+    const data = await newShop();
+    await data.suppliers.create({ name: "Acme Trading" });
+    await assert.rejects(
+      data.suppliers.create({ name: "Acme UK", aliases: ["acme trading"] }),
+      ConflictError,
+    );
+    await assert.rejects(
+      data.suppliers.create({ name: "Cedar", aliases: ["  "] }),
+      ValidationError,
+    );
+    assert.deepEqual(
+      (await data.suppliers.list()).map((s) => s.name),
+      ["Acme Trading"],
+    );
+    assert.equal(await data.suppliers.findByName("Acme UK"), null);
+  });
+
+  test("addAliases saves new spellings once and audits only what it added", async () => {
+    const data = await newShop();
+    const acme = await data.suppliers.create({ name: "Acme Trading" });
+    await data.suppliers.addAliases(acme.id, ["Acme UK", "acme  uk", "ACME"]);
+    await data.suppliers.addAliases(acme.id, ["acme", "Acme Trading"]);
+
+    const saved = await data.suppliers.get(acme.id);
+    assert.deepEqual(
+      saved?.aliases.map((alias) => alias.name),
+      ["acme", "acme trading", "acme uk"],
+    );
+    const entries = await data.audit.list({ entityId: acme.id });
+    assert.deepEqual(
+      entries.map((entry) => entry.action),
+      ["supplier.alias.add", "supplier.create"],
+    );
+    assert.deepEqual(entries[0].after, { aliases: ["acme", "acme uk"] });
+  });
+
+  test("listWithAliases only returns this shop's suppliers", async () => {
+    const mine = await newShop();
+    const theirs = await newShop();
+    await mine.suppliers.create({ name: "Mine" });
+    await theirs.suppliers.create({ name: "Theirs" });
+    assert.deepEqual(
+      (await mine.suppliers.listWithAliases()).map((s) => s.name),
+      ["Mine"],
+    );
+  });
+
   test("rejects invalid input", async () => {
     const data = await newShop();
     await assert.rejects(

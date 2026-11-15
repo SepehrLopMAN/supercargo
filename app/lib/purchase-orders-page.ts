@@ -3,12 +3,9 @@
 
 import { deriveReceiving } from "./receiving.ts";
 import type { LineReceivingStatus, OrderReceivingStatus } from "./receiving.ts";
-import {
-  ShopifyAccessError,
-  ShopifyApiError,
-  ShopifyLimitError,
-  ShopifyThrottledError,
-} from "./shopify/client.ts";
+import { problemOf } from "./load-problem.ts";
+import type { LoadProblem } from "./load-problem.ts";
+import { ShopifyApiError } from "./shopify/client.ts";
 import type { PurchaseOrder } from "./shopify/purchase-orders.ts";
 import type { Shipment } from "./shopify/shipments.ts";
 
@@ -48,8 +45,7 @@ export interface PurchaseOrderRow {
   unexpectedItems: number;
 }
 
-/** Why the page could not be loaded, in terms the page can explain to the merchant. */
-export type LoadProblem = "access" | "throttled" | "limit" | "shopify";
+export type { LoadProblem };
 
 export type PurchaseOrdersPage =
   | {
@@ -102,13 +98,6 @@ function toRow(order: PurchaseOrder, shipments: Shipment[]): PurchaseOrderRow {
       matchable: entry.matchable,
     })),
   };
-}
-
-function problemOf(error: ShopifyApiError): LoadProblem {
-  if (error instanceof ShopifyAccessError) return "access";
-  if (error instanceof ShopifyThrottledError) return "throttled";
-  if (error instanceof ShopifyLimitError) return "limit";
-  return "shopify";
 }
 
 /**

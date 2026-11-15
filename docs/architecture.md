@@ -50,12 +50,35 @@ line items (acceptedQuantity, rejectedQuantity, unreceivedQuantity), orders (qua
 | Route | Shows | Logic |
 |---|---|---|
 | `/app/purchase-orders` | Purchase orders, newest first, 20 per page; per line: ordered, accepted, rejected, in transit, not shipped | `app/lib/receiving.ts` (pure join of an order and its shipments), `app/lib/purchase-orders-page.ts` (paging, row building, error mapping) |
+| `/app/suppliers` | Saved suppliers (email, lead time, a flag when the email is missing), supplier names found in Shopify that are not saved yet, and a form to add one | `app/lib/supplier-names.ts` (pure grouping and matching of names), `app/lib/suppliers-page.ts` (loading, form parsing, create and update) |
+| `/app/suppliers/:id` | Edit one supplier's name, email and lead time | `app/lib/suppliers-page.ts` |
 
 **Received state.** A purchase order's own status never becomes "received", so `deriveReceiving` works it out
 from shipment lines, which are keyed by inventory item. When an order lists one item on several lines, received
 units fill those lines in order and any surplus is shown as over-received on the last. Items that arrived
 without being on the order are reported, not dropped. Shipments are fetched only for the orders on the visible
 page. A Shopify API failure is shown on the page as a plain-language message; nothing is partially rendered.
+
+**Supplier names.** Shopify has no supplier record that products point at. Names exist as free text in two
+places: the product vendor field and the supplier name on a purchase order. The suppliers page reads both and
+compares them with the saved suppliers. A spelling belongs to a saved supplier when it equals one of the
+supplier's saved spellings (case and spacing ignored), or when a looser comparison points at exactly one
+supplier. The looser comparison (`matchKey`) also ignores punctuation, "&" versus "and", a leading "the" and
+trailing legal forms such as "Ltd" or "Inc". Spellings that match no supplier are grouped by the same key and
+offered as suggestions; adding one saves its other spellings as aliases in the same transaction. A spelling
+that loosely matches two saved suppliers is never assigned automatically: the merchant picks "Same as ..." or
+adds it as a new supplier. A group is named after a product vendor's spelling when there is one, because the
+vendor list holds each name once while purchase orders repeat a name per order, so their counts can't be
+compared. The three reads (database, vendors, order names) run side by side. If one Shopify read fails, the
+saved suppliers and the names from the other read are still shown and the page says what is missing.
+
+Known limits: a loose match is shown on the page but not saved, so `suppliers.findByName` (exact spellings
+only) does not see it; code that matches names later should use `matchNames` as well. Names are read from
+Shopify on every page load, and the purchase order read stops with a limit error after 5,000 orders.
+
+**Forms.** Form fields are parsed and validated on the server (`readForm` plus the checks in
+`app/lib/shop-data.ts`); a rejected form is returned with the typed values and one message per field, and
+nothing is written. A supplier id from another shop gives the same 404 as an unknown id.
 
 ## Webhooks and data deletion
 Routes verify the HMAC with `authenticate.webhook` (an invalid signature gets a 401 from the library) and call
