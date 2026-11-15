@@ -4,7 +4,7 @@
 import { deriveReceiving } from "./receiving.ts";
 import type { LineReceivingStatus, OrderReceivingStatus } from "./receiving.ts";
 import { problemOf } from "./load-problem.ts";
-import type { LoadProblem } from "./load-problem.ts";
+import type { LoadProblem, ReportLoadFailure } from "./load-problem.ts";
 import { ShopifyApiError } from "./shopify/client.ts";
 import type { PurchaseOrder } from "./shopify/purchase-orders.ts";
 import type { Shipment } from "./shopify/shipments.ts";
@@ -60,6 +60,8 @@ export type PurchaseOrdersPage =
 export interface PurchaseOrderSources {
   listOrders: () => Promise<PurchaseOrder[]>;
   listShipments: (purchaseOrderId: string) => Promise<Shipment[]>;
+  /** Told about a Shopify failure before it becomes `{ ok: false }`. */
+  reportFailure?: ReportLoadFailure;
 }
 
 /** Reads `?page=` defensively: anything that is not a positive whole number means page 1. */
@@ -109,6 +111,8 @@ export async function loadPurchaseOrdersPage(
   sources: PurchaseOrderSources,
   requestedPage: number,
 ): Promise<PurchaseOrdersPage> {
+  // What is being read when a failure happens, for the report.
+  let reading = "purchase orders";
   try {
     const all = await sources.listOrders();
     // ISO timestamps sort correctly as strings.
@@ -125,6 +129,7 @@ export async function loadPurchaseOrdersPage(
     const orders: PurchaseOrderRow[] = [];
     for (const order of visible) {
       // A draft has not been sent to the supplier, so it has nothing to receive.
+      reading = `shipments of purchase order ${order.name}`;
       const shipments =
         order.status === "DRAFT" ? [] : await sources.listShipments(order.id);
       orders.push(toRow(order, shipments));
@@ -132,6 +137,7 @@ export async function loadPurchaseOrdersPage(
     return { ok: true, orders, page, pageCount, totalOrders: all.length };
   } catch (error) {
     if (error instanceof ShopifyApiError) {
+      sources.reportFailure?.(reading, error);
       return { ok: false, problem: problemOf(error) };
     }
     throw error;

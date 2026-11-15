@@ -40,6 +40,8 @@ npm run check         # typecheck, lint, tests
 npm run build
 ```
 
+Checking the app by hand on a development store: [`docs/testing/dev-store.md`](docs/testing/dev-store.md).
+
 ## Security
 See [SECURITY.md](SECURITY.md).
 

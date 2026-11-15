@@ -114,6 +114,9 @@ function of its authenticated admin context.
 - **Errors.** Every failure is a `ShopifyApiError` subclass: `ShopifyThrottledError` (still throttled after
   the retries), `ShopifyAccessError` (missing scope), `ShopifyGraphqlError`, `ShopifyResponseError` (no data,
   malformed value, object not found) and `ShopifyLimitError`.
+  A page shows the merchant a plain message for these, and the route writes the cause to the server log as one
+  line (`loadFailureLine` in `app/lib/load-problem.ts`): what was being read, the error type, its message and
+  any GraphQL error codes.
 - **Throttling.** A throttled query waits for the time the response's cost data says the bucket needs,
   bounded to 1–10 seconds, and is tried up to 4 times in total.
 - **Pagination.** Connections are read to the end. Nested connections that overflow are continued with

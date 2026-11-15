@@ -167,6 +167,39 @@ describe("loadSuppliersPage", () => {
     assert.equal(bothFailed.shopifyProblem, "limit");
     assert.equal(bothFailed.suppliers.length, 1);
     assert.deepEqual(bothFailed.suggestions, []);
+  });
+
+  test("each failed Shopify read is reported with what was being read", async () => {
+    const reports: [string, Error][] = [];
+    const limit = new ShopifyLimitError("too many");
+    const denied = new ShopifyAccessError("denied");
+    await loadSuppliersPage(
+      sources({
+        listVendors: async () => {
+          throw limit;
+        },
+        listOrderSupplierNames: async () => {
+          throw denied;
+        },
+        reportFailure: (what, error) => {
+          reports.push([what, error]);
+        },
+      }),
+    );
+    assert.deepEqual(reports, [
+      ["product vendors", limit],
+      ["purchase order supplier names", denied],
+    ]);
+
+    reports.length = 0;
+    await loadSuppliersPage(
+      sources({
+        reportFailure: (what, error) => {
+          reports.push([what, error]);
+        },
+      }),
+    );
+    assert.deepEqual(reports, []);
 
     const throttled = await loadSuppliersPage(
       sources({

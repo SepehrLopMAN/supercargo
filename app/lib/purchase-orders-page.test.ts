@@ -222,6 +222,65 @@ describe("loadPurchaseOrdersPage", () => {
     });
   });
 
+  test("a Shopify failure is reported with what was being read", async () => {
+    const reports: [string, Error][] = [];
+    const reportFailure = (what: string, error: Error) => {
+      reports.push([what, error]);
+    };
+    const denied = new ShopifyAccessError("Access denied");
+    await loadPurchaseOrdersPage(
+      {
+        listOrders: async () => {
+          throw denied;
+        },
+        listShipments: async () => [],
+        reportFailure,
+      },
+      1,
+    );
+    const throttled = new ShopifyThrottledError(4);
+    const po = order(1);
+    await loadPurchaseOrdersPage(
+      {
+        listOrders: async () => [po],
+        listShipments: async () => {
+          throw throttled;
+        },
+        reportFailure,
+      },
+      1,
+    );
+    assert.deepEqual(reports, [
+      ["purchase orders", denied],
+      [`shipments of purchase order ${po.name}`, throttled],
+    ]);
+
+    // Nothing is reported when the reads succeed, or for an error that is rethrown.
+    reports.length = 0;
+    await loadPurchaseOrdersPage(
+      {
+        listOrders: async () => [po],
+        listShipments: async () => [],
+        reportFailure,
+      },
+      1,
+    );
+    await assert.rejects(
+      loadPurchaseOrdersPage(
+        {
+          listOrders: async () => {
+            throw new TypeError("bug");
+          },
+          listShipments: async () => [],
+          reportFailure,
+        },
+        1,
+      ),
+      TypeError,
+    );
+    assert.deepEqual(reports, []);
+  });
+
   test("anything that is not a Shopify API error is rethrown", async () => {
     const redirect = new Response(null, { status: 401 });
     for (const thrown of [redirect, new TypeError("bug")]) {

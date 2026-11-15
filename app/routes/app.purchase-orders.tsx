@@ -9,7 +9,7 @@ import type {
 } from "../lib/purchase-orders-page";
 import { listPurchaseOrders } from "../lib/shopify/purchase-orders";
 import { listShipmentsForPurchaseOrder } from "../lib/shopify/shipments";
-import { authenticateShop } from "../shop.server";
+import { authenticateShop, logLoadFailure } from "../shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { graphql } = await authenticateShop(request);
@@ -18,6 +18,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     {
       listOrders: () => listPurchaseOrders(graphql),
       listShipments: (id) => listShipmentsForPurchaseOrder(graphql, id),
+      reportFailure: logLoadFailure,
     },
     page,
   );

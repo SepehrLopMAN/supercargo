@@ -1,4 +1,6 @@
 import prisma from "./db.server";
+import { loadFailureLine } from "./lib/load-problem";
+import type { ReportLoadFailure } from "./lib/load-problem";
 import { ensureShop, shopData } from "./lib/shop-data";
 import type { AdminGraphql } from "./lib/shopify/client";
 import { authenticate } from "./shopify.server";
@@ -23,3 +25,11 @@ export async function authenticateShop(request: Request) {
     context.admin.graphql(query, options);
   return { ...context, shop, data, graphql };
 }
+
+/**
+ * Writes the cause of a failed Shopify read to the server log. Pages show the merchant a plain
+ * message, so without this line the log would not say which read failed or why.
+ */
+export const logLoadFailure: ReportLoadFailure = (what, error) => {
+  console.error(loadFailureLine(what, error));
+};

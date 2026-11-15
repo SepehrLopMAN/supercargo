@@ -1,0 +1,11 @@
+Title,URL handle,Vendor,Status,SKU,Price,Cost per item,Inventory tracker,Inventory quantity
+Kraft Mailer Box Small,sample-kraft-mailer-box-small,Northwind Paper Co.,active,SMP-BOX-S,1.20,0.45,shopify,0
+Kraft Mailer Box Large,sample-kraft-mailer-box-large,Northwind Paper Co.,active,SMP-BOX-L,1.80,0.70,shopify,0
+Tissue Paper Pack,sample-tissue-paper-pack,northwind paper,active,SMP-TISSUE,4.50,1.90,shopify,0
+Glass Jar 250 ml,sample-glass-jar-250-ml,Harbor & Vine,active,SMP-JAR-250,3.20,1.10,shopify,0
+Cork Lid 70 mm,sample-cork-lid-70-mm,Harbor and Vine Ltd,active,SMP-LID-70,0.90,0.30,shopify,0
+Brass Hook,sample-brass-hook,The Brass Lantern,draft,SMP-HOOK,6.00,2.40,shopify,0
+Cotton Tote Bag,sample-cotton-tote-bag,Çınar Tekstil,active,SMP-TOTE,9.00,3.60,shopify,0
+Jute Twine Roll,sample-jute-twine-roll,Alder Goods,active,SMP-TWINE,5.50,2.00,shopify,0
+Packing Tape,sample-packing-tape,Kestrel Supply,active,SMP-TAPE,3.00,1.20,shopify,0
+Gift Tag Set,sample-gift-tag-set,,active,SMP-TAGS,2.50,0.80,shopify,0

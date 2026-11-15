@@ -5,7 +5,7 @@
 // are matched against the saved suppliers and the rest are offered as suggestions.
 
 import { problemOf } from "./load-problem.ts";
-import type { LoadProblem } from "./load-problem.ts";
+import type { LoadProblem, ReportLoadFailure } from "./load-problem.ts";
 import {
   ConflictError,
   ValidationError,
@@ -61,17 +61,24 @@ export interface SupplierSources {
   listVendors: () => Promise<string[]>;
   /** The supplier name of every purchase order that has one (repeats allowed). */
   listOrderSupplierNames: () => Promise<string[]>;
+  /** Told about a Shopify failure before it becomes `shopifyProblem`. */
+  reportFailure?: ReportLoadFailure;
 }
 
 type NamesRead =
   { ok: true; names: string[] } | { ok: false; problem: LoadProblem };
 
 /** A Shopify API failure becomes a value; anything else (a bug, an auth restart) is rethrown. */
-async function readNames(read: () => Promise<string[]>): Promise<NamesRead> {
+async function readNames(
+  what: string,
+  read: () => Promise<string[]>,
+  reportFailure?: ReportLoadFailure,
+): Promise<NamesRead> {
   try {
     return { ok: true, names: await read() };
   } catch (error) {
     if (!(error instanceof ShopifyApiError)) throw error;
+    reportFailure?.(what, error);
     return { ok: false, problem: problemOf(error) };
   }
 }
@@ -86,8 +93,12 @@ export async function loadSuppliersPage(
 ): Promise<SuppliersPage> {
   const [saved, vendors, orderNames] = await Promise.all([
     sources.listSuppliers(),
-    readNames(sources.listVendors),
-    readNames(sources.listOrderSupplierNames),
+    readNames("product vendors", sources.listVendors, sources.reportFailure),
+    readNames(
+      "purchase order supplier names",
+      sources.listOrderSupplierNames,
+      sources.reportFailure,
+    ),
   ]);
 
   const sightings: NameSighting[] = [

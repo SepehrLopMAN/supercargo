@@ -28,7 +28,7 @@ import type {
   SupplierFormValues,
   SupplierRow,
 } from "../lib/suppliers-page";
-import { authenticateShop } from "../shop.server";
+import { authenticateShop, logLoadFailure } from "../shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { data: shopData, graphql } = await authenticateShop(request);
@@ -36,6 +36,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     listSuppliers: () => shopData.suppliers.listWithAliases(),
     listVendors: () => listProductVendors(graphql),
     listOrderSupplierNames: () => listPurchaseOrderSupplierNames(graphql),
+    reportFailure: logLoadFailure,
   });
 };
 
