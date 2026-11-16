@@ -1,7 +1,11 @@
 import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { loadPurchaseOrdersPage, parsePage } from "../lib/purchase-orders-page";
+import {
+  loadPurchaseOrdersPage,
+  parsePage,
+  receivedSummary,
+} from "../lib/purchase-orders-page";
 import type {
   LoadProblem,
   PurchaseOrderLineRow,
@@ -9,6 +13,8 @@ import type {
 } from "../lib/purchase-orders-page";
 import { listPurchaseOrders } from "../lib/shopify/purchase-orders";
 import { listShipmentsForPurchaseOrder } from "../lib/shopify/shipments";
+import { ORDER_STATUS } from "../order-labels";
+import type { Tone } from "../order-labels";
 import { authenticateShop, logLoadFailure } from "../shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -22,18 +28,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     },
     page,
   );
-};
-
-type Tone = "neutral" | "info" | "success" | "warning" | "critical";
-
-const ORDER_STATUS: Record<
-  PurchaseOrderRow["status"],
-  { label: string; tone: Tone }
-> = {
-  draft: { label: "Draft", tone: "neutral" },
-  not_received: { label: "Not received", tone: "info" },
-  partially_received: { label: "Partially received", tone: "warning" },
-  received: { label: "Received", tone: "success" },
 };
 
 const LINE_STATUS: Record<
@@ -95,11 +89,7 @@ function OrderSection({ order }: { order: PurchaseOrderRow }) {
           {order.status === "draft" ? "Created" : "Ordered"} {order.date}
         </s-text>
         {order.status !== "draft" ? (
-          <s-text color="subdued">
-            {`${totals.accepted} of ${totals.ordered} units accepted`}
-            {totals.rejected > 0 ? `, ${totals.rejected} rejected` : ""}
-            {totals.inTransit > 0 ? `, ${totals.inTransit} in transit` : ""}
-          </s-text>
+          <s-text color="subdued">{receivedSummary(totals)}</s-text>
         ) : null}
       </s-stack>
 

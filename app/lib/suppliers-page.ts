@@ -67,6 +67,11 @@ export interface SupplierSources {
   reportFailure?: ReportLoadFailure;
 }
 
+/** The one rule for "this supplier has no email address", shared by every page that flags it. */
+export function lacksEmail(supplier: { email: string | null }): boolean {
+  return supplier.email === null || supplier.email.trim() === "";
+}
+
 type ShopifyRead<T> =
   { ok: true; value: T } | { ok: false; problem: LoadProblem };
 
@@ -191,8 +196,7 @@ export async function loadSuppliersPage(
 
   return {
     suppliers,
-    missingEmail: suppliers.filter((supplier) => supplier.email === null)
-      .length,
+    missingEmail: suppliers.filter(lacksEmail).length,
     suggestions: unmatched.map((group) => ({
       name: group.name,
       otherSpellings: group.spellings.slice(1),

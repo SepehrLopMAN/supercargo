@@ -64,6 +64,17 @@ export interface PurchaseOrderSources {
   reportFailure?: ReportLoadFailure;
 }
 
+/**
+ * How much of an order has arrived, in words: "13 of 16 units accepted, 1 rejected, 2 in transit".
+ * Rejected and in-transit counts are only mentioned when they are above zero.
+ */
+export function receivedSummary(totals: PurchaseOrderRow["totals"]): string {
+  const parts = [`${totals.accepted} of ${totals.ordered} units accepted`];
+  if (totals.rejected > 0) parts.push(`${totals.rejected} rejected`);
+  if (totals.inTransit > 0) parts.push(`${totals.inTransit} in transit`);
+  return parts.join(", ");
+}
+
 /** Reads `?page=` defensively: anything that is not a positive whole number means page 1. */
 export function parsePage(value: string | null): number {
   if (value === null || !/^\d{1,6}$/.test(value)) return 1;

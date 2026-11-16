@@ -5,6 +5,7 @@ import {
   ORDERS_PER_PAGE,
   loadPurchaseOrdersPage,
   parsePage,
+  receivedSummary,
 } from "./purchase-orders-page.ts";
 import {
   ShopifyAccessError,
@@ -295,6 +296,27 @@ describe("loadPurchaseOrdersPage", () => {
         (error: unknown) => error === thrown,
       );
     }
+  });
+});
+
+describe("receivedSummary", () => {
+  test("mentions rejected and in-transit units only when there are any", () => {
+    assert.equal(
+      receivedSummary({ ordered: 12, accepted: 0, rejected: 0, inTransit: 0 }),
+      "0 of 12 units accepted",
+    );
+    assert.equal(
+      receivedSummary({ ordered: 16, accepted: 13, rejected: 1, inTransit: 0 }),
+      "13 of 16 units accepted, 1 rejected",
+    );
+    assert.equal(
+      receivedSummary({ ordered: 16, accepted: 13, rejected: 1, inTransit: 2 }),
+      "13 of 16 units accepted, 1 rejected, 2 in transit",
+    );
+    assert.equal(
+      receivedSummary({ ordered: 6, accepted: 3, rejected: 0, inTransit: 3 }),
+      "3 of 6 units accepted, 3 in transit",
+    );
   });
 });
 

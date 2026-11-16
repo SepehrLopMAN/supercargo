@@ -11,6 +11,7 @@ import {
 import {
   addSpellingsFromForm,
   createSupplierFromForm,
+  lacksEmail,
   loadSuppliersPage,
   updateSupplierFromForm,
   withoutShopName,
@@ -53,6 +54,15 @@ function form(fields: Record<string, string | string[]>): FormData {
   }
   return data;
 }
+
+describe("lacksEmail", () => {
+  test("null, empty and blank all count as no email", () => {
+    assert.equal(lacksEmail({ email: null }), true);
+    assert.equal(lacksEmail({ email: "" }), true);
+    assert.equal(lacksEmail({ email: "   " }), true);
+    assert.equal(lacksEmail({ email: "orders@acme.example" }), false);
+  });
+});
 
 describe("loadSuppliersPage", () => {
   test("an empty store has nothing to show", async () => {

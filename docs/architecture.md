@@ -49,9 +49,21 @@ line items (acceptedQuantity, rejectedQuantity, unreceivedQuantity), orders (qua
 ## Pages
 | Route | Shows | Logic |
 |---|---|---|
+| `/app` | What needs the merchant: suppliers without an email address, and placed purchase orders still waiting for stock among the newest page of orders. A plain message when there is nothing | `app/lib/home.ts` (pure `buildHomePage`; receiving state comes from the purchase orders page's loader, so both pages agree) |
 | `/app/purchase-orders` | Purchase orders, newest first, 20 per page; per line: ordered, accepted, rejected, in transit, not shipped | `app/lib/receiving.ts` (pure join of an order and its shipments), `app/lib/purchase-orders-page.ts` (paging, row building, error mapping) |
 | `/app/suppliers` | Saved suppliers (email, lead time, a flag when the email is missing), supplier names found in Shopify that are not saved yet, and a form to add one | `app/lib/supplier-names.ts` (pure grouping and matching of names), `app/lib/suppliers-page.ts` (loading, form parsing, create and update) |
 | `/app/suppliers/:id` | Edit one supplier's name, email and lead time | `app/lib/suppliers-page.ts` |
+
+**Home.** The home page reads the saved suppliers and the first page of `loadPurchaseOrdersPage` (the newest
+`ORDERS_PER_PAGE` orders) side by side. An order is listed when it is placed and a line that can be matched to
+shipments still has units to come; rejected units count as arrived. A draft, a received order, an order without
+quantities and an order whose only outstanding line belongs to a deleted product are never listed, because
+nothing the merchant does would clear them. When the store has more orders than were checked, the page says how
+many were not, and does not claim that nothing needs attention. If purchase orders can't be read, the supplier
+half is still shown with a warning.
+
+Known limits: open orders older than the newest page are not found. The list of orders is read in full on every
+load of the home page, as on the purchase orders page, and one failed shipment read fails the whole order half.
 
 **Received state.** A purchase order's own status never becomes "received", so `deriveReceiving` works it out
 from shipment lines, which are keyed by inventory item. When an order lists one item on several lines, received

@@ -1,25 +1,196 @@
 import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { authenticateShop } from "../shop.server";
+import { loadHomePage } from "../lib/home";
+import type { HomePage } from "../lib/home";
+import type { LoadProblem } from "../lib/load-problem";
+import { receivedSummary } from "../lib/purchase-orders-page";
+import { listPurchaseOrders } from "../lib/shopify/purchase-orders";
+import { listShipmentsForPurchaseOrder } from "../lib/shopify/shipments";
+import { ORDER_STATUS } from "../order-labels";
+import { authenticateShop, logLoadFailure } from "../shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { shop } = await authenticateShop(request);
-  return { shop: shop.domain };
+  const { data: shopData, graphql } = await authenticateShop(request);
+  return loadHomePage({
+    listSuppliers: () => shopData.suppliers.list(),
+    // The same reads as the purchase orders page. The list of orders is read in full; the
+    // receiving state, which costs several queries per order, only for the newest page.
+    orders: {
+      listOrders: () => listPurchaseOrders(graphql),
+      listShipments: (id) => listShipmentsForPurchaseOrder(graphql, id),
+      reportFailure: logLoadFailure,
+    },
+  });
 };
 
-// Placeholder home page. Replaced by the "needs attention" list (docs/roadmap.md, milestone 1).
-export default function Index() {
-  const { shop } = useLoaderData<typeof loader>();
+const PROBLEMS: Record<LoadProblem, string> = {
+  access:
+    "The app is missing a permission it needs to read purchase orders. Open the app again from your Shopify admin and approve the permissions it asks for.",
+  throttled:
+    "Shopify limited how fast the app can read your data. Wait a minute, then reload this page.",
+  limit:
+    "This store has more purchase orders than this page reads, so they were not checked.",
+  shopify:
+    "Shopify returned an error, so purchase orders were not checked. Reload the page to try again.",
+};
 
-  return (
-    <s-page heading="Supercargo">
-      <s-section heading="Installed">
+function plural(count: number, one: string, many: string): string {
+  return count === 1 ? `1 ${one}` : `${count} ${many}`;
+}
+
+/** Shown when nothing that was checked needs the merchant. */
+function NothingFound({ home }: { home: HomePage }) {
+  if (home.ordersUnchecked > 0) {
+    // Older orders were not looked at, so this must not read as "all clear".
+    return (
+      <s-section
+        heading={`No open purchase orders among the ${home.ordersChecked} most recent`}
+      >
         <s-paragraph>
-          Connected to {shop}. Suppliers, purchase orders and invoice checks
-          will appear here.
+          Every saved supplier has an email address.{" "}
+          {`${plural(home.ordersUnchecked, "older purchase order was", "older purchase orders were")} not checked. `}
+          <s-link href="/app/purchase-orders">See all purchase orders</s-link>
         </s-paragraph>
       </s-section>
+    );
+  }
+  return (
+    <s-section heading="Nothing needs your attention">
+      <s-paragraph>
+        Every saved supplier has an email address.{" "}
+        {home.ordersChecked === 0
+          ? "This store has no purchase orders yet."
+          : "No purchase order is waiting for stock."}
+      </s-paragraph>
+    </s-section>
+  );
+}
+
+function AddSuppliers() {
+  return (
+    <s-section heading="Add your suppliers">
+      <s-paragraph>
+        No suppliers are saved yet. The Suppliers page lists the names found on
+        your products and purchase orders, ready to add.
+      </s-paragraph>
+      <s-link href="/app/suppliers">Go to Suppliers</s-link>
+    </s-section>
+  );
+}
+
+function MissingEmails({ home }: { home: HomePage }) {
+  const total = home.suppliersMissingEmailTotal;
+  const hidden = total - home.suppliersMissingEmail.length;
+  return (
+    <s-section
+      heading={`${plural(total, "supplier has", "suppliers have")} no email address`}
+    >
+      <s-table>
+        <s-table-header-row>
+          <s-table-header listSlot="primary">Supplier</s-table-header>
+          <s-table-header listSlot="inline">Fix</s-table-header>
+        </s-table-header-row>
+        <s-table-body>
+          {home.suppliersMissingEmail.map((supplier) => (
+            <s-table-row key={supplier.id}>
+              <s-table-cell>{supplier.name}</s-table-cell>
+              <s-table-cell>
+                <s-link
+                  href={`/app/suppliers/${supplier.id}`}
+                  accessibilityLabel={`Add an email address for ${supplier.name}`}
+                >
+                  Add email
+                </s-link>
+              </s-table-cell>
+            </s-table-row>
+          ))}
+        </s-table-body>
+      </s-table>
+      {hidden > 0 ? (
+        <s-paragraph>
+          {`And ${hidden} more. `}
+          <s-link href="/app/suppliers">See all suppliers</s-link>
+        </s-paragraph>
+      ) : null}
+    </s-section>
+  );
+}
+
+function OpenOrders({ home }: { home: HomePage }) {
+  return (
+    <s-section
+      heading={`${plural(home.openOrders.length, "purchase order is", "purchase orders are")} waiting for stock`}
+    >
+      <s-table>
+        <s-table-header-row>
+          <s-table-header listSlot="primary">Purchase order</s-table-header>
+          <s-table-header listSlot="secondary">Supplier</s-table-header>
+          <s-table-header listSlot="labeled">Ordered on</s-table-header>
+          <s-table-header listSlot="labeled">Arrived</s-table-header>
+          <s-table-header listSlot="inline">Status</s-table-header>
+        </s-table-header-row>
+        <s-table-body>
+          {home.openOrders.map((order) => {
+            const status = ORDER_STATUS[order.status];
+            return (
+              <s-table-row key={order.id}>
+                <s-table-cell>
+                  <s-link
+                    href="/app/purchase-orders"
+                    accessibilityLabel={`Open purchase orders to see ${order.name}`}
+                  >
+                    {order.name}
+                  </s-link>
+                </s-table-cell>
+                <s-table-cell>{order.supplierName ?? "—"}</s-table-cell>
+                <s-table-cell>{order.date}</s-table-cell>
+                <s-table-cell>{receivedSummary(order.totals)}</s-table-cell>
+                <s-table-cell>
+                  <s-badge tone={status.tone}>{status.label}</s-badge>
+                </s-table-cell>
+              </s-table-row>
+            );
+          })}
+        </s-table-body>
+      </s-table>
+    </s-section>
+  );
+}
+
+/** Says that older orders were not looked at, whatever else the page shows. */
+function UncheckedOrders({ home }: { home: HomePage }) {
+  return (
+    <s-section>
+      <s-paragraph>
+        {`Only the ${home.ordersChecked} most recent purchase orders were checked. `}
+        {`${plural(home.ordersUnchecked, "older one was", "older ones were")} not. `}
+        <s-link href="/app/purchase-orders">See all purchase orders</s-link>
+      </s-paragraph>
+    </s-section>
+  );
+}
+
+export default function Home() {
+  const home = useLoaderData<typeof loader>();
+
+  return (
+    <s-page heading="Needs attention">
+      {home.ordersProblem ? (
+        <s-banner tone="warning" heading="Purchase orders couldn't be checked">
+          {PROBLEMS[home.ordersProblem]}
+        </s-banner>
+      ) : null}
+
+      {home.nothingFound ? <NothingFound home={home} /> : null}
+      {home.noSuppliers ? <AddSuppliers /> : null}
+      {home.suppliersMissingEmailTotal > 0 ? (
+        <MissingEmails home={home} />
+      ) : null}
+      {home.openOrders.length > 0 ? <OpenOrders home={home} /> : null}
+      {!home.nothingFound && home.ordersUnchecked > 0 ? (
+        <UncheckedOrders home={home} />
+      ) : null}
     </s-page>
   );
 }
