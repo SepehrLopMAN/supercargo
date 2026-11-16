@@ -172,6 +172,25 @@ describe("loadPurchaseOrdersPage", () => {
     assert.equal(beyond.page, 2);
   });
 
+  test("a unit cost is shown with the currency's decimals", async () => {
+    const po = order(1);
+    po.lines[0] = {
+      ...po.lines[0],
+      unitCost: { amount: "1.2", currencyCode: "AMD" },
+    };
+    const page = await loadPurchaseOrdersPage(sources([po]), 1);
+    assert.ok(page.ok);
+    assert.equal(page.orders[0].lines[0].unitCost, "1.20 AMD");
+  });
+
+  test("a line without a variant is titled by its product alone", async () => {
+    const po = order(1);
+    po.lines[0] = { ...po.lines[0], variantTitle: null };
+    const page = await loadPurchaseOrdersPage(sources([po]), 1);
+    assert.ok(page.ok);
+    assert.equal(page.orders[0].lines[0].title, "Mug");
+  });
+
   test("a line without a title or cost still renders", async () => {
     const po = order(1);
     po.lines[0] = {

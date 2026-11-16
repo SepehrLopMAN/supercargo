@@ -9,7 +9,13 @@ import type {
   PurchaseOrderSuppliersQuery,
   PurchaseOrdersQuery,
 } from "../../types/admin.generated.d.ts";
-import { fetchAll, nextCursor, runQuery, toMoney } from "./client.ts";
+import {
+  fetchAll,
+  nextCursor,
+  runQuery,
+  toMoney,
+  toVariantTitle,
+} from "./client.ts";
 import type { AdminGraphql, Money, RunOptions } from "./client.ts";
 
 // Page sizes keep the requested query cost under Shopify's 1,000-point single-query limit:
@@ -92,6 +98,7 @@ export type PurchaseOrderStatus = "DRAFT" | "ORDERED";
 export interface PurchaseOrderLine {
   id: string;
   title: string | null;
+  /** Null for a product without options: Shopify's "Default Title" placeholder is not kept. */
   variantTitle: string | null;
   supplierSku: string | null;
   /** Null when the product was deleted after the order was made. */
@@ -119,7 +126,7 @@ function toLine(node: LineNode): PurchaseOrderLine {
   return {
     id: node.id,
     title: node.title ?? null,
-    variantTitle: node.variantTitle ?? null,
+    variantTitle: toVariantTitle(node.variantTitle),
     supplierSku: node.supplierSku ?? null,
     inventoryItemId: node.inventoryItem?.id ?? null,
     quantity: node.totalQuantity,

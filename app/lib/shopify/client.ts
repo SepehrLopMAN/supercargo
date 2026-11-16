@@ -271,6 +271,21 @@ export function toMoney(value: unknown, what: string): Money | null {
   return { amount: String(value.amount), currencyCode: value.currencyCode };
 }
 
+/**
+ * A variant title as the app uses it. A product without options has one variant, which Shopify
+ * names "Default Title"; the admin never shows that name, so it becomes null here, as does a
+ * blank title. Every module that reads a variant title maps it through this function.
+ *
+ * A real variant that a merchant named exactly "Default Title" is treated the same way. That
+ * is accepted: telling the two apart needs an extra field on every query.
+ */
+export function toVariantTitle(
+  value: string | null | undefined,
+): string | null {
+  const title = value?.trim() ?? "";
+  return title === "" || title === "Default Title" ? null : title;
+}
+
 export function chunk<T>(items: readonly T[], size: number): T[][] {
   const chunks: T[][] = [];
   for (let index = 0; index < items.length; index += size) {

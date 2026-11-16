@@ -5,6 +5,7 @@ import { deriveReceiving } from "./receiving.ts";
 import type { LineReceivingStatus, OrderReceivingStatus } from "./receiving.ts";
 import { problemOf } from "./load-problem.ts";
 import type { LoadProblem, ReportLoadFailure } from "./load-problem.ts";
+import { formatMoney } from "./money.ts";
 import { ShopifyApiError } from "./shopify/client.ts";
 import type { PurchaseOrder } from "./shopify/purchase-orders.ts";
 import type { Shipment } from "./shopify/shipments.ts";
@@ -15,7 +16,7 @@ export interface PurchaseOrderLineRow {
   id: string;
   title: string;
   supplierSku: string | null;
-  /** e.g. "2.50 GBP". Kept as Shopify's decimal string; never parsed to a float. */
+  /** e.g. "2.50 GBP": Shopify's decimal string padded to the currency's decimals, never a float. */
   unitCost: string | null;
   ordered: number;
   accepted: number;
@@ -98,9 +99,7 @@ function toRow(order: PurchaseOrder, shipments: Shipment[]): PurchaseOrderRow {
           .filter((part) => part !== null && part !== "")
           .join(" · ") || "Untitled item",
       supplierSku: entry.line.supplierSku,
-      unitCost: entry.line.unitCost
-        ? `${entry.line.unitCost.amount} ${entry.line.unitCost.currencyCode}`
-        : null,
+      unitCost: entry.line.unitCost ? formatMoney(entry.line.unitCost) : null,
       ordered: entry.ordered,
       accepted: entry.accepted,
       rejected: entry.rejected,

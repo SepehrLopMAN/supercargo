@@ -368,6 +368,34 @@ describe("listPurchaseOrders", () => {
       "gid://shopify/InventoryPurchaseOrder/1",
     );
   });
+
+  test("drops the placeholder variant title of a product without options", async () => {
+    const { graphql } = fakeGraphql({
+      PurchaseOrders: [
+        {
+          data: {
+            inventoryPurchaseOrders: {
+              nodes: [
+                poNode(1, [
+                  { ...poLine(1), variantTitle: "Default Title" },
+                  { ...poLine(2), variantTitle: "Blue / Large" },
+                  { ...poLine(3), variantTitle: null },
+                  { ...poLine(4), variantTitle: "  " },
+                  { ...poLine(5), variantTitle: " Red " },
+                ]),
+              ],
+              pageInfo: page(false),
+            },
+          },
+        },
+      ],
+    });
+    const [order] = await listPurchaseOrders(graphql, noSleep);
+    assert.deepEqual(
+      order.lines.map((line) => line.variantTitle),
+      [null, "Blue / Large", null, null, "Red"],
+    );
+  });
 });
 
 const shipmentNode = (n: number, status: string) => ({
