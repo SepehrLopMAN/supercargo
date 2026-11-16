@@ -87,6 +87,11 @@ export type ShipmentLinesQuery = { inventoryShipment?: AdminTypes.Maybe<{ lineIt
         & { inventoryItem?: AdminTypes.Maybe<Pick<AdminTypes.InventoryItem, 'id'>> }
       )>, pageInfo: Pick<AdminTypes.PageInfo, 'hasNextPage' | 'endCursor'> }> }> };
 
+export type ShopNameQueryVariables = AdminTypes.Exact<{ [key: string]: never; }>;
+
+
+export type ShopNameQuery = { shop: Pick<AdminTypes.Shop, 'name'> };
+
 export type ProductVendorsQueryVariables = AdminTypes.Exact<{
   first: AdminTypes.Scalars['Int']['input'];
   after?: AdminTypes.InputMaybe<AdminTypes.Scalars['String']['input']>;
@@ -106,6 +111,7 @@ interface GeneratedQueryTypes {
   "#graphql\n  query PurchaseOrderTransfers($id: ID!, $first: Int!, $after: String, $shipments: Int!) {\n    inventoryPurchaseOrder(id: $id) {\n      transfers(first: $first, after: $after) {\n        nodes {\n          id\n          name\n          status\n          shipments(first: $shipments) {\n            nodes {\n              id\n              name\n              status\n            }\n            pageInfo {\n              hasNextPage\n              endCursor\n            }\n          }\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }\n": {return: PurchaseOrderTransfersQuery, variables: PurchaseOrderTransfersQueryVariables},
   "#graphql\n  query TransferShipments($id: ID!, $first: Int!, $after: String) {\n    inventoryTransfer(id: $id) {\n      shipments(first: $first, after: $after) {\n        nodes {\n          id\n          name\n          status\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }\n": {return: TransferShipmentsQuery, variables: TransferShipmentsQueryVariables},
   "#graphql\n  query ShipmentLines($id: ID!, $first: Int!, $after: String) {\n    inventoryShipment(id: $id) {\n      lineItems(first: $first, after: $after) {\n        nodes {\n          id\n          quantity\n          acceptedQuantity\n          rejectedQuantity\n          unreceivedQuantity\n          inventoryItem {\n            id\n          }\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }\n": {return: ShipmentLinesQuery, variables: ShipmentLinesQueryVariables},
+  "#graphql\n  query ShopName {\n    shop {\n      name\n    }\n  }\n": {return: ShopNameQuery, variables: ShopNameQueryVariables},
   "#graphql\n  query ProductVendors($first: Int!, $after: String) {\n    productVendors(first: $first, after: $after) {\n      nodes\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n": {return: ProductVendorsQuery, variables: ProductVendorsQueryVariables},
 }
 

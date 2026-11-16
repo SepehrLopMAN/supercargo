@@ -61,21 +61,23 @@ export interface SupplierSources {
   listVendors: () => Promise<string[]>;
   /** The supplier name of every purchase order that has one (repeats allowed). */
   listOrderSupplierNames: () => Promise<string[]>;
+  /** The store's own name, or null when it has none. See `withoutShopName`. */
+  getShopName: () => Promise<string | null>;
   /** Told about a Shopify failure before it becomes `shopifyProblem`. */
   reportFailure?: ReportLoadFailure;
 }
 
-type NamesRead =
-  { ok: true; names: string[] } | { ok: false; problem: LoadProblem };
+type ShopifyRead<T> =
+  { ok: true; value: T } | { ok: false; problem: LoadProblem };
 
 /** A Shopify API failure becomes a value; anything else (a bug, an auth restart) is rethrown. */
-async function readNames(
+async function readFromShopify<T>(
   what: string,
-  read: () => Promise<string[]>,
+  read: () => Promise<T>,
   reportFailure?: ReportLoadFailure,
-): Promise<NamesRead> {
+): Promise<ShopifyRead<T>> {
   try {
-    return { ok: true, names: await read() };
+    return { ok: true, value: await read() };
   } catch (error) {
     if (!(error instanceof ShopifyApiError)) throw error;
     reportFailure?.(what, error);
@@ -84,29 +86,70 @@ async function readNames(
 }
 
 /**
- * Loads the suppliers page. The three reads run side by side. A Shopify API failure hides
+ * The vendor names without the store's own name.
+ *
+ * Shopify writes the store's name into the vendor field of a product saved without a vendor,
+ * so nearly every store has its own name among its vendors without being its own supplier.
+ * Only that exact name is dropped (case and spacing ignored): "Acme Ltd" stays when the store
+ * is called "Acme", because nobody but the merchant typed it. Purchase order names are never
+ * touched, for the same reason. And when the merchant has saved the name as a supplier or as
+ * one of a supplier's spellings, it is theirs and stays.
+ */
+export function withoutShopName(
+  vendors: readonly string[],
+  shopName: string | null,
+  saved: readonly Pick<SavedSupplier, "name" | "aliases">[],
+): string[] {
+  if (shopName === null) return [...vendors];
+  const own = normalizeSupplierName(shopName);
+  const savedByMerchant = saved.some(
+    (supplier) =>
+      normalizeSupplierName(supplier.name) === own ||
+      supplier.aliases.some(
+        (alias) => normalizeSupplierName(alias.name) === own,
+      ),
+  );
+  if (savedByMerchant) return [...vendors];
+  return vendors.filter((vendor) => normalizeSupplierName(vendor) !== own);
+}
+
+/**
+ * Loads the suppliers page. The four reads run side by side. A Shopify API failure hides
  * neither the saved suppliers nor the names from the list that could be read:
  * `shopifyProblem` says what went wrong. Anything else is rethrown.
+ *
+ * The store's own name is taken out of the vendor names (`withoutShopName`). When the name
+ * could not be read, nothing is taken out: the failure is reported but is not a problem for
+ * the merchant, since both lists are complete.
  */
 export async function loadSuppliersPage(
   sources: SupplierSources,
 ): Promise<SuppliersPage> {
-  const [saved, vendors, orderNames] = await Promise.all([
+  const [saved, vendors, orderNames, shopName] = await Promise.all([
     sources.listSuppliers(),
-    readNames("product vendors", sources.listVendors, sources.reportFailure),
-    readNames(
+    readFromShopify(
+      "product vendors",
+      sources.listVendors,
+      sources.reportFailure,
+    ),
+    readFromShopify(
       "purchase order supplier names",
       sources.listOrderSupplierNames,
       sources.reportFailure,
     ),
+    readFromShopify("shop name", sources.getShopName, sources.reportFailure),
   ]);
 
   const sightings: NameSighting[] = [
-    ...(vendors.ok ? vendors.names : []).map((name) => ({
+    ...withoutShopName(
+      vendors.ok ? vendors.value : [],
+      shopName.ok ? shopName.value : null,
+      saved,
+    ).map((name) => ({
       name,
       source: "vendor" as const,
     })),
-    ...(orderNames.ok ? orderNames.names : []).map((name) => ({
+    ...(orderNames.ok ? orderNames.value : []).map((name) => ({
       name,
       source: "purchase_order" as const,
     })),

@@ -13,6 +13,7 @@ import {
   createSupplierFromForm,
   loadSuppliersPage,
   updateSupplierFromForm,
+  withoutShopName,
 } from "./suppliers-page.ts";
 import type { SavedSupplier, SupplierSources } from "./suppliers-page.ts";
 import { createTestDb } from "./test-db.ts";
@@ -38,6 +39,7 @@ function sources(overrides: Partial<SupplierSources> = {}): SupplierSources {
     listSuppliers: async () => [],
     listVendors: async () => [],
     listOrderSupplierNames: async () => [],
+    getShopName: async () => null,
     ...overrides,
   };
 }
@@ -130,6 +132,105 @@ describe("loadSuppliersPage", () => {
         similarTo: [],
       },
     ]);
+  });
+
+  test("the store's own name is not offered as a supplier", async () => {
+    const page = await loadSuppliersPage(
+      sources({
+        listVendors: async () => ["Maple Street Goods", "Borealis Paper"],
+        getShopName: async () => "maple street goods",
+      }),
+    );
+    assert.deepEqual(
+      page.suggestions.map((suggestion) => suggestion.name),
+      ["Borealis Paper"],
+    );
+  });
+
+  test("the store's name on a product does not count as a sighting of a similar supplier", async () => {
+    const page = await loadSuppliersPage(
+      sources({
+        listSuppliers: async () => [saved("s1", "Maple Street Goods Ltd")],
+        listVendors: async () => ["Maple Street Goods"],
+        getShopName: async () => "Maple Street Goods",
+      }),
+    );
+    assert.deepEqual(page.suppliers[0].sources, []);
+    assert.deepEqual(page.suppliers[0].alsoWrittenAs, []);
+    assert.deepEqual(page.suggestions, []);
+  });
+
+  test("a name the merchant typed is kept even when it resembles the store's", async () => {
+    const page = await loadSuppliersPage(
+      sources({
+        // A legal form makes it a different spelling; only the merchant can have typed it.
+        listVendors: async () => [
+          "Maple Street Goods",
+          "Maple Street Goods Ltd",
+        ],
+        // Purchase order names are always typed by the merchant.
+        listOrderSupplierNames: async () => ["Maple Street Goods"],
+        getShopName: async () => "Maple Street Goods",
+      }),
+    );
+    assert.deepEqual(page.suggestions, [
+      {
+        name: "Maple Street Goods Ltd",
+        otherSpellings: ["Maple Street Goods"],
+        sources: ["vendor", "purchase_order"],
+        similarTo: [],
+      },
+    ]);
+  });
+
+  test("a saved supplier named like the store keeps its sources", async () => {
+    const page = await loadSuppliersPage(
+      sources({
+        listSuppliers: async () => [saved("s1", "Maple Street Goods")],
+        listVendors: async () => ["Maple Street Goods", "Borealis Paper"],
+        getShopName: async () => "Maple Street Goods",
+      }),
+    );
+    assert.deepEqual(
+      page.suppliers.map((supplier) => [supplier.name, supplier.sources]),
+      [["Maple Street Goods", ["vendor"]]],
+    );
+    assert.deepEqual(
+      page.suggestions.map((suggestion) => suggestion.name),
+      ["Borealis Paper"],
+    );
+  });
+
+  test("when the store's name cannot be read nothing is hidden and no problem is shown", async () => {
+    const reports: string[] = [];
+    const page = await loadSuppliersPage(
+      sources({
+        listVendors: async () => ["Maple Street Goods"],
+        getShopName: async () => {
+          throw new ShopifyThrottledError(4);
+        },
+        reportFailure: (what) => {
+          reports.push(what);
+        },
+      }),
+    );
+    assert.deepEqual(
+      page.suggestions.map((suggestion) => suggestion.name),
+      ["Maple Street Goods"],
+    );
+    assert.equal(page.shopifyProblem, null);
+    assert.deepEqual(reports, ["shop name"]);
+
+    await assert.rejects(
+      loadSuppliersPage(
+        sources({
+          getShopName: async () => {
+            throw new TypeError("bug");
+          },
+        }),
+      ),
+      TypeError,
+    );
   });
 
   test("a Shopify failure still lists the saved suppliers and what could be read", async () => {
@@ -232,6 +333,68 @@ describe("loadSuppliersPage", () => {
       ),
       /database down/,
     );
+  });
+});
+
+describe("withoutShopName", () => {
+  const vendors = ["Acme Trading", "Maple Street Goods", "Borealis Paper"];
+
+  test("drops the store's name whatever its case or spacing", () => {
+    for (const shopName of [
+      "Maple Street Goods",
+      "MAPLE STREET GOODS",
+      "  maple   street goods ",
+    ]) {
+      assert.deepEqual(withoutShopName(vendors, shopName, []), [
+        "Acme Trading",
+        "Borealis Paper",
+      ]);
+    }
+  });
+
+  test("keeps names that only resemble the store's", () => {
+    const similar = [
+      "Maple Street Goods Ltd",
+      "The Maple Street Goods",
+      "Maple Street",
+      "Maple-Street Goods",
+    ];
+    assert.deepEqual(
+      withoutShopName(similar, "Maple Street Goods", []),
+      similar,
+    );
+  });
+
+  test("keeps everything when the store's name is unknown", () => {
+    assert.deepEqual(withoutShopName(vendors, null, []), vendors);
+  });
+
+  test("keeps the name once the merchant saved it as a supplier or a spelling", () => {
+    assert.deepEqual(
+      withoutShopName(vendors, "Maple Street Goods", [
+        { name: "MAPLE STREET GOODS", aliases: [] },
+      ]),
+      vendors,
+    );
+    assert.deepEqual(
+      withoutShopName(vendors, "Maple Street Goods", [
+        { name: "Maple Wholesale", aliases: [{ name: "maple street goods" }] },
+      ]),
+      vendors,
+    );
+    // A supplier with a similar but different name does not keep it.
+    assert.deepEqual(
+      withoutShopName(vendors, "Maple Street Goods", [
+        { name: "Maple Street Goods Ltd", aliases: [] },
+      ]),
+      ["Acme Trading", "Borealis Paper"],
+    );
+  });
+
+  test("does not change the list it was given", () => {
+    const given = [...vendors];
+    withoutShopName(given, "Maple Street Goods", []);
+    assert.deepEqual(given, vendors);
   });
 });
 

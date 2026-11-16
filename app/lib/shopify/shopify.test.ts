@@ -26,6 +26,7 @@ import {
   receivedByInventoryItem,
 } from "./shipments.ts";
 import type { Shipment } from "./shipments.ts";
+import { getShopName } from "./shop.ts";
 import { listProductVendors } from "./vendors.ts";
 
 interface Call {
@@ -734,6 +735,45 @@ describe("listProductVendors", () => {
       listProductVendors(graphql, noSleep),
       ShopifyAccessError,
     );
+  });
+});
+
+describe("getShopName", () => {
+  const nameFrom = (data: unknown) =>
+    getShopName(fakeGraphql({ ShopName: [{ data }] }).graphql, noSleep);
+
+  test("returns the store's name, trimmed", async () => {
+    assert.equal(
+      await nameFrom({ shop: { name: "Maple Street Goods" } }),
+      "Maple Street Goods",
+    );
+    assert.equal(
+      await nameFrom({ shop: { name: "  Maple Street Goods " } }),
+      "Maple Street Goods",
+    );
+  });
+
+  test("a blank or missing name is null, not an error", async () => {
+    assert.equal(await nameFrom({ shop: { name: "   " } }), null);
+    assert.equal(await nameFrom({ shop: { name: null } }), null);
+    assert.equal(await nameFrom({ shop: null }), null);
+    assert.equal(await nameFrom({}), null);
+  });
+
+  test("an API failure surfaces as a Shopify error", async () => {
+    const { graphql } = fakeGraphql({
+      ShopName: [
+        {
+          errors: [
+            {
+              message: "Access denied for shop field.",
+              extensions: { code: "ACCESS_DENIED" },
+            },
+          ],
+        },
+      ],
+    });
+    await assert.rejects(getShopName(graphql, noSleep), ShopifyAccessError);
   });
 });
 

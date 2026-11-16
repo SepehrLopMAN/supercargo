@@ -69,12 +69,22 @@ offered as suggestions; adding one saves its other spellings as aliases in the s
 that loosely matches two saved suppliers is never assigned automatically: the merchant picks "Same as ..." or
 adds it as a new supplier. A group is named after a product vendor's spelling when there is one, because the
 vendor list holds each name once while purchase orders repeat a name per order, so their counts can't be
-compared. The three reads (database, vendors, order names) run side by side. If one Shopify read fails, the
-saved suppliers and the names from the other read are still shown and the page says what is missing.
+compared. The reads (database, vendors, order names, the store's name) run side by side. If the vendor or
+order name read fails, the saved suppliers and the names from the other read are still shown and the page
+says what is missing.
+
+Shopify writes the store's own name into the vendor field of a product saved without a vendor, so nearly
+every store has its own name among its vendors. That vendor name is dropped before matching when it equals
+the store's name (case and spacing ignored), unless the merchant saved it as a supplier or as one of a
+supplier's spellings. The comparison is exact on purpose: a looser one would hide "Acme Ltd" from a store
+called "Acme". Names on purchase orders are never dropped, since only the merchant types them. If the
+store's name cannot be read, nothing is dropped; the failure is logged and not shown.
 
 Known limits: a loose match is shown on the page but not saved, so `suppliers.findByName` (exact spellings
 only) does not see it; code that matches names later should use `matchNames` as well. Names are read from
-Shopify on every page load, and the purchase order read stops with a limit error after 5,000 orders.
+Shopify on every page load, and the purchase order read stops with a limit error after 5,000 orders. Only
+the store's current name is known: products saved without a vendor before the store was renamed keep the
+old name, which is still offered as a supplier.
 
 **Forms.** Form fields are parsed and validated on the server (`readForm` plus the checks in
 `app/lib/shop-data.ts`); a rejected form is returned with the typed values and one message per field, and
@@ -106,6 +116,7 @@ function of its authenticated admin context.
 | `purchase-orders.ts` | Purchase orders with all their lines |
 | `shipments.ts` | Transfers → shipments → shipment lines for a purchase order, and received totals per item |
 | `inventory.ts` | Inventory items by ID: SKU, vendor, unit cost, stock per location |
+| `shop.ts` | The store's name |
 
 - **Typed queries.** Queries are `#graphql` strings. `npm run graphql-codegen` validates them against the
   2026-10 schema and writes their result types to `app/types/` (committed, except the schema dump). Run it

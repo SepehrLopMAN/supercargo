@@ -15,6 +15,7 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import type { LoadProblem } from "../lib/load-problem";
 import { NotFoundError } from "../lib/shop-data";
 import { listPurchaseOrderSupplierNames } from "../lib/shopify/purchase-orders";
+import { getShopName } from "../lib/shopify/shop";
 import { listProductVendors } from "../lib/shopify/vendors";
 import type { NameSource } from "../lib/supplier-names";
 import {
@@ -36,6 +37,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     listSuppliers: () => shopData.suppliers.listWithAliases(),
     listVendors: () => listProductVendors(graphql),
     listOrderSupplierNames: () => listPurchaseOrderSupplierNames(graphql),
+    getShopName: () => getShopName(graphql),
     reportFailure: logLoadFailure,
   });
 };
