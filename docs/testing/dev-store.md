@@ -5,8 +5,11 @@ Shopify admin, that Polaris form fields submit, or that Shopify's live responses
 expect. Those are checked by hand on a development store, following this guide.
 
 The checks themselves are issues with the `store-test` label. Each one lists what to do and what the correct
-result is. This guide covers what they share: starting the app, the test data, where to look when something
-fails, and how to report.
+result is. This guide covers what they share: starting the app, the test data, the results to expect, where to
+look when something fails, and how to report.
+
+The first run was made in November 2026 on a development store (issues #27 to #32). What it corrected is
+written into this guide; where an old issue and this guide disagree, the guide is right.
 
 ## What is already checked without a store
 - `npm run check` and `npm run build`.
@@ -14,7 +17,7 @@ fails, and how to report.
 - The built server starts; `/` and `/auth/login` answer 200.
 - Each webhook route answers 400 to a request without a signature and 401 to one with a wrong signature.
 
-Not checked anywhere yet: everything behind sign-in.
+Everything behind sign-in is only checked on a store.
 
 ## Start the app
 Requirements: Node.js 22.12 or newer, a Shopify Partner account with access to the app, and a development store.
@@ -26,16 +29,27 @@ npm run dev
 
 - The first run asks you to log in to Shopify in the browser and to pick the development store. `shopify.app.toml`
   is already linked to the app, so `npm run config:link` is only needed if the CLI asks for it.
-- The CLI applies the database migrations, starts a tunnel and prints a preview link. Open it (or press `p`) and
-  install the app when Shopify asks.
+- The CLI applies the database migrations, starts a tunnel and prints a preview link. Open it (or press `p`).
+  The app opens inside the admin: the title bar reads "Supercargo" and the page is headed "Needs attention".
+- **There is no install screen.** `shopify app dev` installs the development preview itself and logs the
+  permissions it granted: `Access scopes auto-granted: read_inventory, read_inventory_purchase_orders,
+  read_inventory_shipments, read_inventory_transfers, read_locations, read_products`. That line is the check:
+  six scopes, all starting with `read_`. Stop and report if it lists anything else. Shopify's consent screen
+  only appears for an install that does not come from the CLI.
 - Keep the terminal visible. It is the server log, and the checks refer to lines in it.
 - The CLI sets `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SHOPIFY_APP_URL` and `SCOPES` itself. No `.env` file is
   needed.
-- The install screen should ask for read access only (products, inventory, locations, purchase orders, transfers,
-  shipments). Stop and report if it asks for anything it can write.
+- On a first run, and after `--reset`, the CLI sends the app an `app/uninstalled` webhook for the store by
+  itself. The app treats it like any uninstall and deletes what it stored for that store, which on a first run
+  is nothing. The log line then ends in `"shopDeleted":false,"sessionsDeleted":0`.
+- The first page takes 5 to 10 seconds while the development server prepares its files. Later pages are fast.
 
 To start again from an empty app database, stop the CLI and delete `prisma/dev.sqlite`. The next `npm run dev`
 recreates it.
+
+On Windows, closing the terminal can leave the CLI running. The next start then stops with "Another `shopify
+app dev` is already running": end the leftover `node` process (Task Manager, or `taskkill /PID <id> /F`) and
+start again.
 
 ## Test data
 All of it is made up. Don't copy real supplier names, prices or documents into the store.
@@ -50,18 +64,18 @@ inventory, nine active and one draft. Their vendor names are chosen to exercise 
 | `northwind paper` | 1 product | case and a trailing "Co." are ignored |
 | `Harbor & Vine` | 1 product | grouped with the next row |
 | `Harbor and Vine Ltd` | 1 product | "&" equals "and"; a trailing "Ltd" is ignored |
-| `The Brass Lantern` | 1 draft product | whether Shopify lists the vendor of a draft product (not known yet) |
+| `The Brass Lantern` | 1 draft product | Shopify lists the vendor of a draft product too |
 | `Çınar Tekstil` | 1 product | non-ASCII letters are kept |
 | `Alder Goods` | 1 product | becomes ambiguous once two similar suppliers are saved |
 | `Kestrel Supply` | 1 product | grouped with a purchase order's supplier name |
-| (empty) | 1 product | a product without a vendor adds no name |
+| (empty) | 1 product | Shopify fills in the store's own name, which the app does not offer as a supplier |
 
-The file has not been through a real import yet. If Shopify rejects it, note the message in the report and create
-the products by hand: only the title, the vendor and "Track quantity" matter.
+Shopify accepts the file unchanged. Unit costs are taken in the store's currency, whatever it is. If an import
+is ever rejected, note the message in the report and create the products by hand: only the title, the vendor
+and "Track quantity" matter.
 
 ### Purchase orders
-Create these in the Shopify admin under Products → Purchase orders. Button names in the admin may differ slightly
-from the ones used here.
+Create these in the Shopify admin under Products → Purchase orders.
 
 | | Supplier | Lines | State to reach |
 |---|---|---|---|
@@ -69,11 +83,75 @@ from the ones used here.
 | **B** | `Northwind Paper Co.` | Kraft Mailer Box Small × 20 | Left as a draft |
 | **C** | `Harbor & Vine` | Glass Jar 250 ml × 12 | Ordered, nothing received |
 
-If the admin does not let you reject a unit, accept 3 of the 6 instead and note it in the report; the expected
-numbers in the checks then change by that one unit.
+Receiving is not done on the purchase order itself. The steps in the admin are:
+
+1. **Create purchase order**: pick or create the supplier (a separate record in Shopify; only "Company" is
+   needed), pick the destination, add the products and quantities, **Save**. This is a draft, which is all B needs.
+2. **Mark as ordered**. This is all C needs.
+3. **Create transfer** on the ordered purchase order. The transfer starts as a draft with every line at its
+   full quantity.
+4. **Mark as in transit** on the transfer. Shopify creates the shipment by itself.
+5. **Receive items**: each line takes an action (Accept or Reject) and a quantity. The "+" at the end of a line
+   adds a second row for the other action, which is how 3 accepted and 1 rejected go on one line. **Save**.
+
+The 2 units of Jute Twine Roll that were not received stay "In transit" on the shipment, and the transfer
+stays "In progress".
 
 Purchase orders that already exist in the store are fine. They appear on the page as well and are worth comparing
 with what the admin shows.
+
+## What the app should show with this data
+
+**Purchase orders page**, newest first:
+
+| | Badge | Text under the name | Lines |
+|---|---|---|---|
+| **C** | Not received | 0 of 12 units accepted | Glass Jar 250 ml: Ordered 12, Not shipped 12, "Waiting" |
+| **B** | Draft | Created <date>, no units text | Kraft Mailer Box Small: Ordered 20, Not shipped 20, "Waiting" |
+| **A** | Partially received | 13 of 16 units accepted, 1 rejected, 2 in transit | Packing Tape: 10 of 10 accepted. Jute Twine Roll: Ordered 6, Accepted 3, Rejected 1, In transit 2, Not shipped 0, "Partial" |
+
+- "Not shipped" is the ordered quantity minus everything that arrived or is on a shipment. A draft has no
+  shipment, so its whole quantity is not shipped.
+- The admin's purchase order list says "Received 14 of 16" for A, because it counts the rejected unit as
+  received. The app counts 13 accepted and 1 rejected. Both are right.
+- Unit costs show the currency's decimals, for example `1.20 AMD` or `1200 JPY`. A line without a cost shows "—".
+- A product without options has no variant name after its title. (Shopify calls that variant "Default Title";
+  the app leaves it out.)
+
+**Suppliers page**, before anything is saved, under "Found in Shopify, not saved yet":
+
+| Name | Also written as | Found as |
+|---|---|---|
+| Alder Goods | | Product vendor |
+| Çınar Tekstil | | Product vendor |
+| Harbor & Vine | Harbor and Vine Ltd | Product vendor, Purchase orders |
+| Kestrel Supply | Kestrel Supply Inc. | Product vendor, Purchase orders |
+| Northwind Paper Co. | northwind paper | Product vendor, Purchase orders |
+| The Brass Lantern | | Product vendor |
+
+- The store's own name is not in the list, although "Gift Tag Set" carries it as its vendor.
+- Vendors of products that were already in the store are listed as well.
+
+**Home**, before anything is saved: "Add your suppliers", and A and C under the purchase orders waiting for
+stock. B is a draft and is not listed. Once suppliers are saved, the ones without an email address are listed.
+
+## Uninstall and reinstall
+- Sample webhooks, from a second terminal (the port is in the `npm run dev` output):
+
+  ```bash
+  npm run shopify -- app webhook trigger --no-input --topic app/uninstalled --api-version 2026-10 --delivery-method http --address http://localhost:<port>/webhooks/app/uninstalled
+  ```
+
+  For a compliance topic use `--topic customers/redact` and an address ending in `/webhooks/compliance`. The
+  log line for a sample names the shop `shop.myshopify.com`, never contains a payload, and leaves the store's
+  own rows in place.
+- Uninstall under Settings → Apps. Shopify asks for a reason before the button works; any reason will do. The
+  `app/uninstalled` webhook arrives within seconds, and afterwards `Shop`, `Supplier`, `SupplierAlias`,
+  `AuditEntry` and `Session` have no rows for the store.
+- **To install again, stop `npm run dev` and start it again.** The preview link only installs the app while a
+  fresh start is preparing the preview; with the old process still running it leads to "There's no page at
+  this address". After the restart the same link opens the app, with no install screen, and the Suppliers page
+  starts empty.
 
 ## When something fails
 Look in this order:
@@ -85,10 +163,14 @@ Look in this order:
      means the response did not have the expected shape.
    - A stack trace is an unexpected error: a bug, not a Shopify refusal.
    - Each webhook writes one line with the topic, the shop, the webhook id and the outcome.
-2. **The browser console** of the app's frame (developer tools → Console), for errors while rendering or
-   submitting a form.
-3. **The app database**: `npx prisma studio` opens it in the browser. `Supplier`, `SupplierAlias` and
-   `AuditEntry` show what a form really saved. Every write has an audit row.
+2. **The browser console of the app's frame**, for errors while rendering or submitting a form. The app runs
+   in a frame from another address than the admin, and the console shows the admin's own messages unless told
+   otherwise: in developer tools → Console, open the context menu at the top left (it says `top`) and choose
+   the entry with the app's tunnel address. A tool that reads only the admin page's console sees none of the
+   app's errors.
+3. **The app database**: `npx prisma studio` opens it in the browser; any SQLite client on `prisma/dev.sqlite`
+   does as well. `Supplier`, `SupplierAlias` and `AuditEntry` show what a form really saved. Every write has
+   an audit row.
 4. **The query itself**: the CLI can open GraphiQL for the installed app (the key is shown in its footer). Paste
    the query from the matching file in `app/lib/shopify/` to see Shopify's raw answer.
 
