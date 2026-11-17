@@ -1,7 +1,7 @@
 // Run: node --test app/lib/load-problem.test.ts
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { loadFailureLine, problemOf } from "./load-problem.ts";
+import { loadFailureLine, problemOf, readFromShopify } from "./load-problem.ts";
 import {
   ShopifyAccessError,
   ShopifyGraphqlError,
@@ -56,5 +56,74 @@ describe("loadFailureLine", () => {
     assert.equal(line.includes("\n"), false);
     assert.match(line, /ShopifyResponseError: first second x+\.\.\.$/);
     assert.ok(line.length < 600);
+  });
+});
+
+describe("readFromShopify", () => {
+  test("a read that works gives its value and reports nothing", async () => {
+    const reports: string[] = [];
+    const read = await readFromShopify(
+      "product vendors",
+      async () => ["Acme Trading"],
+      (what) => {
+        reports.push(what);
+      },
+    );
+    assert.deepEqual(read, { ok: true, value: ["Acme Trading"] });
+    assert.deepEqual(reports, []);
+  });
+
+  test("a Shopify failure becomes a problem and is reported once", async () => {
+    const reports: [string, Error][] = [];
+    const denied = new ShopifyAccessError("denied");
+    const read = await readFromShopify(
+      "product vendors",
+      async () => {
+        throw denied;
+      },
+      (what, error) => {
+        reports.push([what, error]);
+      },
+    );
+    assert.deepEqual(read, { ok: false, problem: "access" });
+    assert.deepEqual(reports, [["product vendors", denied]]);
+
+    // Reporting is optional.
+    assert.deepEqual(
+      await readFromShopify("purchase orders", async () => {
+        throw new ShopifyThrottledError(4);
+      }),
+      { ok: false, problem: "throttled" },
+    );
+  });
+
+  test("anything that is not a Shopify failure is rethrown, unreported", async () => {
+    const reports: string[] = [];
+    const report = (what: string) => {
+      reports.push(what);
+    };
+    await assert.rejects(
+      readFromShopify(
+        "product vendors",
+        async () => {
+          throw new TypeError("bug");
+        },
+        report,
+      ),
+      TypeError,
+    );
+    // An auth restart is a thrown Response; it must reach the route untouched.
+    const restart = new Response(null, { status: 302 });
+    await assert.rejects(
+      readFromShopify(
+        "product vendors",
+        async () => {
+          throw restart;
+        },
+        report,
+      ),
+      (error) => error === restart,
+    );
+    assert.deepEqual(reports, []);
   });
 });

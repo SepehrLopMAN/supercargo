@@ -40,11 +40,11 @@ export class ConflictError extends Error {
   }
 }
 
+import { MAX_DAYS, MAX_PACK_SIZE, MAX_SKU_LENGTH } from "./limits.ts";
+
 const MAX_NAME_LENGTH = 255;
 const MAX_EMAIL_LENGTH = 254;
-const MAX_SKU_LENGTH = 255;
-const MAX_DAYS = 3650;
-const MAX_PACK_SIZE = 1_000_000;
+const ITEM_IDS_PER_QUERY = 500;
 // A host name. Shopify has already authenticated the domain by the time it gets here, so this
 // only guards the column against junk; it does not insist on *.myshopify.com because the app
 // config allows a custom shop domain.
@@ -198,6 +198,11 @@ export interface SupplierItemInput {
   supplierSku?: string | null;
   packSize?: number | null;
   leadTimeOverrideDays?: number | null;
+  /**
+   * Set when the caller does not mean to move the item: if it is linked to a different
+   * supplier it stays there and the call fails with a ConflictError.
+   */
+  keepSupplier?: boolean;
 }
 
 export interface AuditInput {
@@ -522,6 +527,10 @@ export function shopData(db: PrismaClient, scope: ShopScope) {
   };
 
   const supplierItems = {
+    countForSupplier(supplierId: string): Promise<number> {
+      return db.supplierItem.count({ where: { shopId, supplierId } });
+    },
+
     listForSupplier(supplierId: string) {
       return db.supplierItem.findMany({
         where: { shopId, supplierId },
@@ -533,10 +542,33 @@ export function shopData(db: PrismaClient, scope: ShopScope) {
       return db.supplierItem.findFirst({ where: { shopId, inventoryItemId } });
     },
 
+    /** The links of the given inventory items, whichever supplier they point at. */
+    async listForItems(
+      inventoryItemIds: readonly string[],
+    ): Promise<SupplierItem[]> {
+      const ids = [...new Set(inventoryItemIds)];
+      const links: SupplierItem[] = [];
+      // Batches stay well under SQLite's limit on bound parameters.
+      for (let start = 0; start < ids.length; start += ITEM_IDS_PER_QUERY) {
+        links.push(
+          ...(await db.supplierItem.findMany({
+            where: {
+              shopId,
+              inventoryItemId: {
+                in: ids.slice(start, start + ITEM_IDS_PER_QUERY),
+              },
+            },
+          })),
+        );
+      }
+      return links;
+    },
+
     /**
      * Links an inventory item to a supplier, or updates the link if the item already has one.
-     * An item has one supplier, so linking it to a different supplier moves it. On an existing
-     * link, a field left out of `input` keeps its value; `null` resets it (pack size to 1).
+     * An item has one supplier, so linking it to a different supplier moves it, unless
+     * `keepSupplier` is set: then that is a ConflictError. On an existing link, a field left
+     * out of `input` keeps its value; `null` resets it (pack size to 1).
      */
     async set(input: SupplierItemInput): Promise<SupplierItem> {
       if (!INVENTORY_ITEM_GID.test(input.inventoryItemId)) {
@@ -572,6 +604,13 @@ export function shopData(db: PrismaClient, scope: ShopScope) {
         const before = await tx.supplierItem.findFirst({
           where: { shopId, inventoryItemId: input.inventoryItemId },
         });
+        if (
+          input.keepSupplier &&
+          before !== null &&
+          before.supplierId !== input.supplierId
+        ) {
+          throw new ConflictError("This item is linked to another supplier");
+        }
         const unchanged =
           before !== null &&
           values.supplierId === before.supplierId &&
@@ -599,6 +638,34 @@ export function shopData(db: PrismaClient, scope: ShopScope) {
           entityType: "SupplierItem",
           entityId: item.id,
           before: before ? supplierItemSnapshot(before) : undefined,
+          after: supplierItemSnapshot(item),
+        });
+        return item;
+      });
+    },
+
+    /**
+     * Moves an item that already has a supplier to another one, keeping its pack size, SKU and
+     * lead time. Throws NotFoundError when the item has no link to move, or the supplier is
+     * not in this shop. Moving an item to the supplier it already has writes nothing.
+     */
+    move(inventoryItemId: string, supplierId: string): Promise<SupplierItem> {
+      return write("The item could not be moved", async (tx) => {
+        await requireSupplier(tx, supplierId);
+        const before = await tx.supplierItem.findFirst({
+          where: { shopId, inventoryItemId },
+        });
+        if (!before) throw new NotFoundError("Supplier item");
+        if (before.supplierId === supplierId) return before;
+        const item = await tx.supplierItem.update({
+          where: { id: before.id, shopId },
+          data: { supplierId },
+        });
+        await writeAudit(tx, {
+          action: "supplierItem.update",
+          entityType: "SupplierItem",
+          entityId: item.id,
+          before: supplierItemSnapshot(before),
           after: supplierItemSnapshot(item),
         });
         return item;

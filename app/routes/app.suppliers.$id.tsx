@@ -27,6 +27,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   if (!supplier) throw notFound();
 
   const ownSpelling = normalizeSupplierName(supplier.name);
+  const savedItems = await shopData.supplierItems.countForSupplier(supplier.id);
   return {
     id: supplier.id,
     name: supplier.name,
@@ -36,6 +37,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     otherSpellings: supplier.aliases
       .map((alias) => alias.name)
       .filter((name) => name !== ownSpelling),
+    savedItems,
   };
 };
 
@@ -103,6 +105,19 @@ export default function EditSupplier() {
             </s-stack>
           </s-stack>
         </Form>
+      </s-section>
+
+      <s-section heading="Items">
+        <s-paragraph>
+          {supplier.savedItems === 0
+            ? "No pack sizes or supplier SKUs saved yet."
+            : supplier.savedItems === 1
+              ? "1 item has a pack size, supplier SKU or lead time saved."
+              : `${supplier.savedItems} items have a pack size, supplier SKU or lead time saved.`}{" "}
+          <s-link href={`/app/suppliers/${supplier.id}/items`}>
+            Pack sizes and supplier SKUs
+          </s-link>
+        </s-paragraph>
       </s-section>
 
       {supplier.otherSpellings.length > 0 ? (

@@ -4,6 +4,7 @@
 import { deriveReceiving } from "./receiving.ts";
 import type { LineReceivingStatus, OrderReceivingStatus } from "./receiving.ts";
 import { problemOf } from "./load-problem.ts";
+import { itemTitle } from "./item-title.ts";
 import type { LoadProblem, ReportLoadFailure } from "./load-problem.ts";
 import { formatMoney } from "./money.ts";
 import { ShopifyApiError } from "./shopify/client.ts";
@@ -94,10 +95,7 @@ function toRow(order: PurchaseOrder, shipments: Shipment[]): PurchaseOrderRow {
     unexpectedItems: receiving.unexpected.length,
     lines: receiving.lines.map((entry) => ({
       id: entry.line.id,
-      title:
-        [entry.line.title, entry.line.variantTitle]
-          .filter((part) => part !== null && part !== "")
-          .join(" · ") || "Untitled item",
+      title: itemTitle(entry.line.title, entry.line.variantTitle),
       supplierSku: entry.line.supplierSku,
       unitCost: entry.line.unitCost ? formatMoney(entry.line.unitCost) : null,
       ordered: entry.ordered,

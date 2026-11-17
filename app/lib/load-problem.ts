@@ -2,11 +2,11 @@
 
 import {
   ShopifyAccessError,
+  ShopifyApiError,
   ShopifyGraphqlError,
   ShopifyLimitError,
   ShopifyThrottledError,
 } from "./shopify/client.ts";
-import type { ShopifyApiError } from "./shopify/client.ts";
 
 /** Why data could not be loaded from Shopify. */
 export type LoadProblem = "access" | "throttled" | "limit" | "shopify";
@@ -41,4 +41,26 @@ export function loadFailureLine(what: string, error: ShopifyApiError): string {
       ? ` (codes: ${error.codes.join(", ")})`
       : "";
   return `[shopify] could not read ${what}: ${error.name}: ${shown}${codes}`;
+}
+
+/** What one read from Shopify gave: its value, or why there is none. */
+export type ShopifyRead<T> =
+  { ok: true; value: T } | { ok: false; problem: LoadProblem };
+
+/**
+ * Runs one read from Shopify for a page that can show part of its data. A Shopify API failure
+ * is reported and becomes a value; anything else (a bug, an auth restart) is rethrown.
+ */
+export async function readFromShopify<T>(
+  what: string,
+  read: () => Promise<T>,
+  reportFailure?: ReportLoadFailure,
+): Promise<ShopifyRead<T>> {
+  try {
+    return { ok: true, value: await read() };
+  } catch (error) {
+    if (!(error instanceof ShopifyApiError)) throw error;
+    reportFailure?.(what, error);
+    return { ok: false, problem: problemOf(error) };
+  }
 }

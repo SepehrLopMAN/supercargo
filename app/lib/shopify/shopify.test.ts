@@ -16,7 +16,7 @@ import {
   toMoney,
 } from "./client.ts";
 import type { AdminGraphql } from "./client.ts";
-import { getInventoryItems } from "./inventory.ts";
+import { getInventoryItemNames, getInventoryItems } from "./inventory.ts";
 import {
   listPurchaseOrderSupplierNames,
   listPurchaseOrders,
@@ -27,6 +27,7 @@ import {
 } from "./shipments.ts";
 import type { Shipment } from "./shipments.ts";
 import { getShopName } from "./shop.ts";
+import { listVariantsByVendor, vendorSearchTerm } from "./variants.ts";
 import { listProductVendors } from "./vendors.ts";
 
 interface Call {
@@ -880,5 +881,207 @@ describe("listPurchaseOrderSupplierNames", () => {
       ShopifyLimitError,
     );
     assert.equal(calls.length, 20);
+  });
+});
+
+describe("listVariantsByVendor", () => {
+  const variant = (
+    n: number,
+    vendor: string,
+    title = "Default Title",
+    sku: string | null = `SKU-${n}`,
+  ) => ({
+    title,
+    product: { title: `Product ${n}`, vendor },
+    inventoryItem: { id: `gid://shopify/InventoryItem/${n}`, sku },
+  });
+
+  test("searches for the vendor names and maps every page", async () => {
+    const { graphql, calls } = fakeGraphql({
+      VariantsByVendor: [
+        {
+          data: {
+            productVariants: {
+              nodes: [
+                variant(1, "Acme Trading"),
+                variant(2, "Acme Trading", "Blue / Large", "  "),
+              ],
+              pageInfo: page(true, "cursor-1"),
+            },
+          },
+        },
+        {
+          data: {
+            productVariants: {
+              // The same item twice is kept once.
+              nodes: [
+                variant(2, "Acme Trading"),
+                variant(3, "ACME Trading Ltd", " ", null),
+              ],
+              pageInfo: page(false),
+            },
+          },
+        },
+      ],
+    });
+    const items = await listVariantsByVendor(
+      graphql,
+      ["Acme Trading", " ACME Trading Ltd ", "Acme Trading", "  "],
+      noSleep,
+    );
+    assert.deepEqual(items, [
+      {
+        inventoryItemId: "gid://shopify/InventoryItem/1",
+        productTitle: "Product 1",
+        variantTitle: null,
+        sku: "SKU-1",
+        vendor: "Acme Trading",
+      },
+      {
+        inventoryItemId: "gid://shopify/InventoryItem/2",
+        productTitle: "Product 2",
+        variantTitle: "Blue / Large",
+        sku: null,
+        vendor: "Acme Trading",
+      },
+      {
+        inventoryItemId: "gid://shopify/InventoryItem/3",
+        productTitle: "Product 3",
+        variantTitle: null,
+        sku: null,
+        vendor: "ACME Trading Ltd",
+      },
+    ]);
+    assert.deepEqual(
+      calls.map((call) => [call.variables.query, call.variables.after]),
+      [
+        ['vendor:"Acme Trading" OR vendor:"ACME Trading Ltd"', null],
+        ['vendor:"Acme Trading" OR vendor:"ACME Trading Ltd"', "cursor-1"],
+      ],
+    );
+  });
+
+  test("no vendor names means no request", async () => {
+    const { graphql, calls } = fakeGraphql({});
+    assert.deepEqual(await listVariantsByVendor(graphql, [], noSleep), []);
+    assert.deepEqual(await listVariantsByVendor(graphql, [" "], noSleep), []);
+    assert.equal(calls.length, 0);
+  });
+
+  test("many names are searched in groups", async () => {
+    const empty = {
+      data: { productVariants: { nodes: [], pageInfo: page(false) } },
+    };
+    const { graphql, calls } = fakeGraphql({
+      VariantsByVendor: [empty, empty, empty],
+    });
+    const names = Array.from({ length: 21 }, (_, index) => `Vendor ${index}`);
+    await listVariantsByVendor(graphql, names, noSleep);
+    assert.equal(calls.length, 3);
+    assert.equal(String(calls[2].variables.query), 'vendor:"Vendor 20"');
+  });
+
+  test("stops with a limit error rather than read without end", async () => {
+    const { graphql } = fakeGraphql({
+      VariantsByVendor: Array.from({ length: 21 }, (_, index) => ({
+        data: {
+          productVariants: {
+            nodes: [variant(index + 1, "Acme Trading")],
+            pageInfo: page(true, `cursor-${index}`),
+          },
+        },
+      })),
+    });
+    await assert.rejects(
+      listVariantsByVendor(graphql, ["Acme Trading"], noSleep),
+      ShopifyLimitError,
+    );
+  });
+
+  test("vendorSearchTerm quotes the name and escapes quotes and backslashes", () => {
+    assert.equal(vendorSearchTerm("Acme"), 'vendor:"Acme"');
+    assert.equal(
+      vendorSearchTerm("Harbor & Vine: Co (UK)"),
+      'vendor:"Harbor & Vine: Co (UK)"',
+    );
+    assert.equal(
+      vendorSearchTerm('The "Best" Co'),
+      'vendor:"The \\"Best\\" Co"',
+    );
+    assert.equal(vendorSearchTerm("Back\\slash"), 'vendor:"Back\\\\slash"');
+  });
+});
+
+describe("getInventoryItemNames", () => {
+  const nameNode = (n: number, title = "Default Title") => ({
+    __typename: "InventoryItem",
+    id: `gid://shopify/InventoryItem/${n}`,
+    sku: `SKU-${n}`,
+    variant: {
+      title,
+      product: { title: `Product ${n}`, vendor: "Acme Trading" },
+    },
+  });
+
+  test("returns names by ID and leaves out what no longer exists", async () => {
+    const { graphql, calls } = fakeGraphql({
+      InventoryItemNames: [
+        {
+          data: {
+            nodes: [
+              nameNode(1),
+              null,
+              nameNode(3, "Red"),
+              { __typename: "Product" },
+            ],
+          },
+        },
+      ],
+    });
+    const names = await getInventoryItemNames(
+      graphql,
+      [
+        "gid://shopify/InventoryItem/1",
+        "gid://shopify/InventoryItem/2",
+        "gid://shopify/InventoryItem/3",
+        "gid://shopify/InventoryItem/1",
+      ],
+      noSleep,
+    );
+    assert.deepEqual(
+      [...names.keys()],
+      ["gid://shopify/InventoryItem/1", "gid://shopify/InventoryItem/3"],
+    );
+    assert.deepEqual(names.get("gid://shopify/InventoryItem/3"), {
+      inventoryItemId: "gid://shopify/InventoryItem/3",
+      productTitle: "Product 3",
+      variantTitle: "Red",
+      sku: "SKU-3",
+      vendor: "Acme Trading",
+    });
+    assert.equal(
+      names.get("gid://shopify/InventoryItem/1")?.variantTitle,
+      null,
+    );
+    // Duplicates are asked for once.
+    assert.equal((calls[0].variables.ids as string[]).length, 3);
+  });
+
+  test("asks in batches and rejects an ID of another type", async () => {
+    const { graphql, calls } = fakeGraphql({
+      InventoryItemNames: [{ data: { nodes: [] } }, { data: { nodes: [] } }],
+    });
+    const ids = Array.from(
+      { length: 51 },
+      (_, index) => `gid://shopify/InventoryItem/${index + 1}`,
+    );
+    assert.equal((await getInventoryItemNames(graphql, ids, noSleep)).size, 0);
+    assert.equal(calls.length, 2);
+    assert.equal((await getInventoryItemNames(graphql, [], noSleep)).size, 0);
+
+    await assert.rejects(
+      getInventoryItemNames(graphql, ["gid://shopify/Product/1"], noSleep),
+      ShopifyResponseError,
+    );
   });
 });

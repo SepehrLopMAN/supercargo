@@ -4,7 +4,7 @@
 // free-text places, the product vendor field and the supplier name on purchase orders; those
 // are matched against the saved suppliers and the rest are offered as suggestions.
 
-import { problemOf } from "./load-problem.ts";
+import { readFromShopify } from "./load-problem.ts";
 import type { LoadProblem, ReportLoadFailure } from "./load-problem.ts";
 import {
   ConflictError,
@@ -12,7 +12,6 @@ import {
   normalizeSupplierName,
 } from "./shop-data.ts";
 import type { ShopData } from "./shop-data.ts";
-import { ShopifyApiError } from "./shopify/client.ts";
 import { matchNames } from "./supplier-names.ts";
 import type { NameSighting, NameSource } from "./supplier-names.ts";
 
@@ -72,24 +71,6 @@ export function lacksEmail(supplier: { email: string | null }): boolean {
   return supplier.email === null || supplier.email.trim() === "";
 }
 
-type ShopifyRead<T> =
-  { ok: true; value: T } | { ok: false; problem: LoadProblem };
-
-/** A Shopify API failure becomes a value; anything else (a bug, an auth restart) is rethrown. */
-async function readFromShopify<T>(
-  what: string,
-  read: () => Promise<T>,
-  reportFailure?: ReportLoadFailure,
-): Promise<ShopifyRead<T>> {
-  try {
-    return { ok: true, value: await read() };
-  } catch (error) {
-    if (!(error instanceof ShopifyApiError)) throw error;
-    reportFailure?.(what, error);
-    return { ok: false, problem: problemOf(error) };
-  }
-}
-
 /**
  * The vendor names without the store's own name.
  *
@@ -119,6 +100,29 @@ export function withoutShopName(
 }
 
 /**
+ * Every supplier name Shopify mentions, with where: the vendor names (without the store's
+ * own, see `withoutShopName`) and the supplier name of each purchase order. The one list every
+ * page hands to `matchNames`, so they all agree on which spelling belongs to which supplier.
+ */
+export function shopifySightings(
+  vendors: readonly string[],
+  orderSupplierNames: readonly string[],
+  shopName: string | null,
+  saved: readonly Pick<SavedSupplier, "name" | "aliases">[],
+): NameSighting[] {
+  return [
+    ...withoutShopName(vendors, shopName, saved).map((name) => ({
+      name,
+      source: "vendor" as const,
+    })),
+    ...orderSupplierNames.map((name) => ({
+      name,
+      source: "purchase_order" as const,
+    })),
+  ];
+}
+
+/**
  * Loads the suppliers page. The four reads run side by side. A Shopify API failure hides
  * neither the saved suppliers nor the names from the list that could be read:
  * `shopifyProblem` says what went wrong. Anything else is rethrown.
@@ -145,20 +149,12 @@ export async function loadSuppliersPage(
     readFromShopify("shop name", sources.getShopName, sources.reportFailure),
   ]);
 
-  const sightings: NameSighting[] = [
-    ...withoutShopName(
-      vendors.ok ? vendors.value : [],
-      shopName.ok ? shopName.value : null,
-      saved,
-    ).map((name) => ({
-      name,
-      source: "vendor" as const,
-    })),
-    ...(orderNames.ok ? orderNames.value : []).map((name) => ({
-      name,
-      source: "purchase_order" as const,
-    })),
-  ];
+  const sightings = shopifySightings(
+    vendors.ok ? vendors.value : [],
+    orderNames.ok ? orderNames.value : [],
+    shopName.ok ? shopName.value : null,
+    saved,
+  );
   const shopifyProblem = !vendors.ok
     ? vendors.problem
     : !orderNames.ok

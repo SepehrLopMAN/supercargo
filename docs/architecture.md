@@ -53,6 +53,7 @@ line items (acceptedQuantity, rejectedQuantity, unreceivedQuantity), orders (qua
 | `/app/purchase-orders` | Purchase orders, newest first, 20 per page; per line: ordered, accepted, rejected, in transit, not shipped | `app/lib/receiving.ts` (pure join of an order and its shipments), `app/lib/purchase-orders-page.ts` (paging, row building, error mapping) |
 | `/app/suppliers` | Saved suppliers (email, lead time, a flag when the email is missing), supplier names found in Shopify that are not saved yet, and a form to add one | `app/lib/supplier-names.ts` (pure grouping and matching of names), `app/lib/suppliers-page.ts` (loading, form parsing, create and update) |
 | `/app/suppliers/:id` | Edit one supplier's name, email and lead time | `app/lib/suppliers-page.ts` |
+| `/app/suppliers/:id/items` | The items bought from one supplier: pack size, supplier SKU and a lead time of its own per item | `app/lib/supplier-items-page.ts` |
 
 **Home.** The home page reads the saved suppliers and the first page of `loadPurchaseOrdersPage` (the newest
 `ORDERS_PER_PAGE` orders) side by side. An order is listed when it is placed and a line that can be matched to
@@ -98,6 +99,36 @@ Shopify on every page load, and the purchase order read stops with a limit error
 the store's current name is known: products saved without a vendor before the store was renamed keep the
 old name, which is still offered as a supplier.
 
+**Supplier items.** The items page offers the stock items Shopify ties to a supplier's name: the variants of
+products whose vendor is one of the supplier's spellings, and the lines of its purchase orders. Which spellings
+are the supplier's is decided by `matchNames` over the same sightings as the suppliers page
+(`shopifySightings`), so the two pages agree; a spelling that could be two suppliers belongs to neither.
+Variants are found with one `productVariants` search per group of ten vendor names. Shopify's search may match
+more loosely than the app compares names, so each result is checked against the spellings again.
+
+An item becomes the supplier's own when the merchant saves something for it (a `SupplierItem` row). The form
+saves a whole page of rows at once: every row is validated first and nothing is written if one is invalid; a
+row that was never saved and still has only the defaults (pack size 1, no SKU, no lead time) is skipped; each
+write is its own transaction with an audit entry. The supplier SKU from the supplier's newest purchase order
+is shown under the SKU field as a hint, never put into it: a prefilled value would be saved, and the item
+linked, by the next save of any row on the page. An item saved for another supplier is listed apart and is
+only moved when the merchant presses "Move to this supplier" (`supplierItems.move`, which keeps the item's
+values; a save calls `supplierItems.set` with `keepSupplier`, which refuses to move). An item that is saved
+for the supplier but no longer tied to it in Shopify stays on the page, with its name read by ID. If the
+store's name cannot be read, the page warns that its list may be wrong, since a product saved without a
+vendor then cannot be told from the supplier's.
+
+The limits on pack size, lead time and SKU length live in `app/lib/limits.ts`, shared by the data layer, the
+form parser and the form fields.
+
+Known limits: the page reads the vendor list, every purchase order and the supplier's variants on each load,
+and stops with a limit error after 2,000 variants for one group of vendor names. An inventory item ID in a
+hand-made request is checked for its form, not for existing in the store, and "Move to this supplier" can
+move any saved item of the shop, not only one Shopify ties to this supplier. A saved item can be reset to the
+defaults but not removed. Edits on one page of rows are lost when moving to another page without saving. The
+"Saved N items" count is taken before each write, so two saves of the same form at the same moment can both
+count a row that only one of them wrote.
+
 **Forms.** Form fields are parsed and validated on the server (`readForm` plus the checks in
 `app/lib/shop-data.ts`); a rejected form is returned with the typed values and one message per field, and
 nothing is written. A supplier id from another shop gives the same 404 as an unknown id.
@@ -127,7 +158,8 @@ function of its authenticated admin context.
 | `client.ts` | `runQuery` (one query, typed errors, throttle retries) and `fetchAll` (a connection to its end) |
 | `purchase-orders.ts` | Purchase orders with all their lines |
 | `shipments.ts` | Transfers → shipments → shipment lines for a purchase order, and received totals per item |
-| `inventory.ts` | Inventory items by ID: SKU, vendor, unit cost, stock per location |
+| `inventory.ts` | Inventory items by ID: SKU, vendor, unit cost, stock per location; or only their names |
+| `variants.ts` | Variants of the products with given vendor names, as stock items |
 | `shop.ts` | The store's name |
 
 - **Typed queries.** Queries are `#graphql` strings. `npm run graphql-codegen` validates them against the

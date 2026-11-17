@@ -432,6 +432,155 @@ describe("supplier items", () => {
     assert.deepEqual([moved.supplierSku, moved.packSize], ["AC-100", 12]);
   });
 
+  test("keepSupplier refuses to move an item and changes nothing", async () => {
+    const data = await newShop();
+    const acme = await data.suppliers.create({ name: "Acme" });
+    const borealis = await data.suppliers.create({ name: "Borealis" });
+    await data.supplierItems.set({
+      supplierId: acme.id,
+      inventoryItemId: ITEM_1,
+      packSize: 6,
+    });
+    const auditsBefore = (await data.audit.list()).length;
+
+    await assert.rejects(
+      data.supplierItems.set({
+        supplierId: borealis.id,
+        inventoryItemId: ITEM_1,
+        packSize: 12,
+        keepSupplier: true,
+      }),
+      ConflictError,
+    );
+    const link = await data.supplierItems.getByInventoryItem(ITEM_1);
+    assert.equal(link?.supplierId, acme.id);
+    assert.equal(link?.packSize, 6);
+    assert.equal((await data.audit.list()).length, auditsBefore);
+
+    // The same supplier and an unlinked item are not conflicts.
+    const updated = await data.supplierItems.set({
+      supplierId: acme.id,
+      inventoryItemId: ITEM_1,
+      packSize: 12,
+      keepSupplier: true,
+    });
+    assert.equal(updated.packSize, 12);
+    const created = await data.supplierItems.set({
+      supplierId: borealis.id,
+      inventoryItemId: ITEM_2,
+      keepSupplier: true,
+    });
+    assert.equal(created.supplierId, borealis.id);
+  });
+
+  test("move changes the supplier and nothing else", async () => {
+    const data = await newShop();
+    const other = await newShop();
+    const acme = await data.suppliers.create({ name: "Acme" });
+    const borealis = await data.suppliers.create({ name: "Borealis" });
+    const foreign = await other.suppliers.create({ name: "Acme" });
+    await data.supplierItems.set({
+      supplierId: acme.id,
+      inventoryItemId: ITEM_1,
+      packSize: 6,
+      supplierSku: "AC-1",
+      leadTimeOverrideDays: 9,
+    });
+    assert.equal(await data.supplierItems.countForSupplier(acme.id), 1);
+
+    const moved = await data.supplierItems.move(ITEM_1, borealis.id);
+    assert.equal(moved.supplierId, borealis.id);
+    assert.equal(moved.packSize, 6);
+    assert.equal(moved.supplierSku, "AC-1");
+    assert.equal(moved.leadTimeOverrideDays, 9);
+    assert.equal(await data.supplierItems.countForSupplier(acme.id), 0);
+    assert.equal(await data.supplierItems.countForSupplier(borealis.id), 1);
+    // Another shop's rows are not counted.
+    assert.equal(await other.supplierItems.countForSupplier(borealis.id), 0);
+
+    const [audit] = await data.audit.list({ entityType: "SupplierItem" });
+    assert.equal(audit.action, "supplierItem.update");
+    assert.equal((audit.before as { supplierId: string }).supplierId, acme.id);
+    assert.equal(
+      (audit.after as { supplierId: string }).supplierId,
+      borealis.id,
+    );
+
+    // Already there: nothing is written.
+    const audits = (await data.audit.list()).length;
+    await data.supplierItems.move(ITEM_1, borealis.id);
+    assert.equal((await data.audit.list()).length, audits);
+
+    // No link to move, an unknown supplier, another shop's supplier or link.
+    await assert.rejects(
+      data.supplierItems.move(ITEM_2, borealis.id),
+      NotFoundError,
+    );
+    await assert.rejects(
+      data.supplierItems.move(ITEM_1, "missing"),
+      NotFoundError,
+    );
+    await assert.rejects(
+      data.supplierItems.move(ITEM_1, foreign.id),
+      NotFoundError,
+    );
+    await assert.rejects(
+      other.supplierItems.move(ITEM_1, foreign.id),
+      NotFoundError,
+    );
+    assert.equal(await data.supplierItems.getByInventoryItem(ITEM_2), null);
+    assert.equal(
+      (await data.supplierItems.getByInventoryItem(ITEM_1))?.supplierId,
+      borealis.id,
+    );
+  });
+
+  test("listForItems returns the links of the given items across suppliers", async () => {
+    const data = await newShop();
+    const other = await newShop();
+    const acme = await data.suppliers.create({ name: "Acme" });
+    const borealis = await data.suppliers.create({ name: "Borealis" });
+    const foreign = await other.suppliers.create({ name: "Acme" });
+    await data.supplierItems.set({
+      supplierId: acme.id,
+      inventoryItemId: ITEM_1,
+    });
+    await data.supplierItems.set({
+      supplierId: borealis.id,
+      inventoryItemId: ITEM_2,
+    });
+    await other.supplierItems.set({
+      supplierId: foreign.id,
+      inventoryItemId: "gid://shopify/InventoryItem/1003",
+    });
+
+    const links = await data.supplierItems.listForItems([
+      ITEM_1,
+      ITEM_2,
+      ITEM_2,
+      "gid://shopify/InventoryItem/1003",
+      "gid://shopify/InventoryItem/9999",
+    ]);
+    assert.deepEqual(
+      links.map((link) => [link.inventoryItemId, link.supplierId]).sort(),
+      [
+        [ITEM_1, acme.id],
+        [ITEM_2, borealis.id],
+      ],
+    );
+    assert.deepEqual(await data.supplierItems.listForItems([]), []);
+
+    // More IDs than one query takes.
+    const many = Array.from(
+      { length: 1200 },
+      (_, index) => `gid://shopify/InventoryItem/${5000 + index}`,
+    );
+    assert.equal(
+      (await data.supplierItems.listForItems([...many, ITEM_1])).length,
+      1,
+    );
+  });
+
   test("rejects invalid input", async () => {
     const data = await newShop();
     const acme = await data.suppliers.create({ name: "Acme Trading" });
