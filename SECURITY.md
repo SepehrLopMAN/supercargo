@@ -29,4 +29,5 @@ Please report vulnerabilities privately to the repository owner. Don't open a pu
 |---|---|---|---|
 | `prisma`, `@prisma/config`, `deepmerge-ts` (via Prisma 6) | high | Required by `@shopify/shopify-app-session-storage-prisma`, which needs Prisma ^6.19. The affected code runs in Prisma's CLI and config loading, not in request handling. | Shopify's session storage supports Prisma 7 |
 | `react-router` family pinned at 7.18.2 | n/a | Pinned by the Shopify template: 7.18.3+ breaks form actions behind the dev tunnel. Dependabot ignores these packages, so react-router advisories must be checked by hand. | The template adopts `allowedActionOrigins` |
+| `effect` (via `@prisma/config`) | high, patched | `@prisma/config@6.19.3` pins `effect@3.21.0`; `package.json` overrides it to `3.22.1`, the first fixed version. | Prisma ships a fixed `effect`; then drop the override |
 | `minimatch`, `@react-router/fs-routes` | moderate | Build-time route discovery only. | Next template update |

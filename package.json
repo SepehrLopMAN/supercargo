@@ -50,8 +50,8 @@
     "@types/node": "^26.6.5",
     "@types/react": "^18.3.25",
     "@types/react-dom": "^18.3.7",
-    "@typescript-eslint/eslint-plugin": "^6.21.0",
-    "@typescript-eslint/parser": "^6.21.0",
+    "@typescript-eslint/eslint-plugin": "^8.72.1",
+    "@typescript-eslint/parser": "^8.72.1",
     "eslint": "^8.57.1",
     "eslint-import-resolver-typescript": "^4.4.5",
     "eslint-plugin-import": "^2.32.0",
@@ -79,6 +79,9 @@
     },
     "graphql-config": {
       "minimatch": "^11.0.8"
+    },
+    "@prisma/config": {
+      "effect": "3.22.1"
     }
   },
   "description": "Shopify app for small merchants: supplier purchase orders, invoice checking and reorder suggestions.",

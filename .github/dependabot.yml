@@ -85,6 +85,10 @@ updates:
         patterns:
           - 'vite'
           - 'vite-tsconfig-paths'
+      # The parser and the plugin peer on each other's major, so one-at-a-time bumps can't install.
+      typescript-eslint:
+        patterns:
+          - '@typescript-eslint/*'
       react-router:
         patterns:
           - '@react-router/dev'
