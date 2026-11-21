@@ -71,6 +71,7 @@ function line(
     variantTitle: null,
     supplierSku: null,
     inventoryItemId: gid(n),
+    sku: null,
     quantity: 10,
     unitCost: null,
     ...overrides,
@@ -287,6 +288,59 @@ describe("loadSupplierItemsPage", () => {
         values: { packSize: "1", supplierSku: "", leadTimeDays: "" },
       },
     ]);
+  });
+
+  test("gives an item found only on purchase orders the SKU of the line's inventory item", async () => {
+    const page = await loadSupplierItemsPage(
+      sources({
+        orders: [
+          order(1, "Acme Trading", [line(2, "Twine", { sku: "TW-2" })]),
+          // A later line without a SKU does not erase it.
+          order(2, "Acme Trading", [line(2, "Twine")]),
+        ],
+      }),
+      "s1",
+      1,
+    );
+    assert.ok(page);
+    assert.deepEqual(
+      page.rows.map((row) => [row.key, row.sku, row.sources]),
+      [["2", "TW-2", ["purchase_order"]]],
+    );
+  });
+
+  test("does not offer the item's own SKU as the supplier's", async () => {
+    const page = await loadSupplierItemsPage(
+      sources({
+        vendors: ["Acme Trading"],
+        // stock(1) has SKU-1.
+        variants: [stock(1, "Mug", "Acme Trading")],
+        orders: [
+          order(1, "Acme Trading", [
+            line(1, "Mug", { supplierSku: "AC-1" }),
+            line(2, "Twine", { sku: "TW-2", supplierSku: "TW-2" }),
+            line(3, "Jar", { sku: "JAR-3", supplierSku: "ACME-JAR" }),
+          ]),
+          // Shopify copied the item's own SKU onto the newer lines: compared trimmed and
+          // ignoring case, so the older supplier SKU stays the hint.
+          order(2, "Acme Trading", [
+            line(1, "Mug", { sku: "SKU-1", supplierSku: " sku-1 " }),
+            line(3, "Jar", { sku: "JAR-3", supplierSku: "JAR-3" }),
+          ]),
+        ],
+      }),
+      "s1",
+      1,
+    );
+    assert.ok(page);
+    assert.deepEqual(
+      page.rows.map((row) => [row.key, row.sku, row.skuOnOrders]),
+      [
+        ["3", "JAR-3", "ACME-JAR"],
+        ["1", "SKU-1", "AC-1"],
+        ["2", "TW-2", null],
+      ],
+    );
   });
 
   test("shows saved values, and keeps a saved item Shopify no longer ties to the supplier", async () => {

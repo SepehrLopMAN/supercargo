@@ -50,6 +50,7 @@ const PURCHASE_ORDERS = `#graphql
             }
             inventoryItem {
               id
+              sku
             }
           }
           pageInfo {
@@ -82,6 +83,7 @@ const PURCHASE_ORDER_LINES = `#graphql
           }
           inventoryItem {
             id
+            sku
           }
         }
         pageInfo {
@@ -103,6 +105,8 @@ export interface PurchaseOrderLine {
   supplierSku: string | null;
   /** Null when the product was deleted after the order was made. */
   inventoryItemId: string | null;
+  /** The item's own SKU in Shopify now (not when the order was made). Null when it has none. */
+  sku: string | null;
   quantity: number;
   unitCost: Money | null;
 }
@@ -129,6 +133,7 @@ function toLine(node: LineNode): PurchaseOrderLine {
     variantTitle: toVariantTitle(node.variantTitle),
     supplierSku: node.supplierSku ?? null,
     inventoryItemId: node.inventoryItem?.id ?? null,
+    sku: node.inventoryItem?.sku?.trim() || null,
     quantity: node.totalQuantity,
     unitCost: toMoney(node.unitCost, `Purchase order line ${node.id}`),
   };

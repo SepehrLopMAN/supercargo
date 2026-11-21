@@ -58,8 +58,9 @@ export interface SupplierItemRow {
   sku: string | null;
   sources: ItemSource[];
   /**
-   * The supplier SKU on the supplier's newest purchase order that has one for this item.
-   * Shown next to the field as a hint. It is not put into the field: a value the merchant
+   * The supplier SKU on the supplier's newest purchase order that has one for this item,
+   * other than the item's own SKU (which Shopify copies onto new lines). Shown next to the
+   * field as a hint. It is not put into the field: a value the merchant
    * never typed would be saved with the next save of the page.
    */
   skuOnOrders: string | null;
@@ -232,15 +233,25 @@ export async function loadSupplierItemsPage(
         // The line's title is the product's name when the order was made; a variant found
         // by vendor above has the current one and wins.
         name: itemTitle(line.title, line.variantTitle),
-        sku: null,
+        sku: line.sku,
         sources: new Set<ItemSource>(),
         orderSku: null,
         orderSkuDate: "",
       };
+      item.sku ??= line.sku;
       item.sources.add("purchase_order");
       const orderSku = line.supplierSku?.trim() ?? "";
+      // Shopify fills a new line's supplier SKU with the item's own SKU, so that value says
+      // nothing about the supplier and is not offered as a hint.
+      const isOwnSku =
+        item.sku !== null &&
+        orderSku.toLowerCase() === item.sku.trim().toLowerCase();
       // ISO timestamps sort correctly as strings.
-      if (orderSku !== "" && order.createdAt >= item.orderSkuDate) {
+      if (
+        orderSku !== "" &&
+        !isOwnSku &&
+        order.createdAt >= item.orderSkuDate
+      ) {
         item.orderSku = orderSku;
         item.orderSkuDate = order.createdAt;
       }

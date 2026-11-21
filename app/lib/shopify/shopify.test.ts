@@ -279,7 +279,7 @@ const poLine = (n: number) => ({
   supplierSku: `SUP-${n}`,
   totalQuantity: 10 * n,
   unitCost: { amount: "2.50", currencyCode: "GBP" },
-  inventoryItem: { id: `gid://shopify/InventoryItem/${n}` },
+  inventoryItem: { id: `gid://shopify/InventoryItem/${n}`, sku: ` ITEM-${n} ` },
 });
 const poNode = (n: number, lines: unknown[], linesPage = page(false)) => ({
   id: `gid://shopify/InventoryPurchaseOrder/${n}`,
@@ -324,7 +324,19 @@ describe("listPurchaseOrders", () => {
         {
           data: {
             inventoryPurchaseOrder: {
-              lineItems: { nodes: [poLine(3)], pageInfo: page(false) },
+              lineItems: {
+                nodes: [
+                  poLine(3),
+                  {
+                    ...poLine(4),
+                    inventoryItem: {
+                      id: "gid://shopify/InventoryItem/4",
+                      sku: " ",
+                    },
+                  },
+                ],
+                pageInfo: page(false),
+              },
             },
           },
         },
@@ -336,7 +348,7 @@ describe("listPurchaseOrders", () => {
     assert.deepEqual(
       orders.map((order) => [order.name, order.status, order.lines.length]),
       [
-        ["#PO1", "ORDERED", 3],
+        ["#PO1", "ORDERED", 4],
         ["#PO2", "DRAFT", 0],
         ["#PO3", "ORDERED", 1],
       ],
@@ -347,6 +359,7 @@ describe("listPurchaseOrders", () => {
       variantTitle: null,
       supplierSku: "SUP-3",
       inventoryItemId: "gid://shopify/InventoryItem/3",
+      sku: "ITEM-3",
       quantity: 30,
       unitCost: { amount: "2.50", currencyCode: "GBP" },
     });
@@ -355,6 +368,9 @@ describe("listPurchaseOrders", () => {
     assert.equal(orders[2].supplierName, null);
     assert.equal(orders[2].lines[0].unitCost, null);
     assert.equal(orders[2].lines[0].inventoryItemId, null);
+    assert.equal(orders[2].lines[0].sku, null);
+    // A blank SKU is no SKU.
+    assert.equal(orders[0].lines[3].sku, null);
 
     assert.deepEqual(
       calls.map((call) => [call.operation, call.variables.after ?? null]),

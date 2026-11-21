@@ -26,6 +26,7 @@ function order(
       variantTitle: null,
       supplierSku: null,
       inventoryItemId: n === null ? null : item(n),
+      sku: null,
       quantity,
       unitCost: { amount: "2.50", currencyCode: "GBP" },
     })),

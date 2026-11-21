@@ -135,6 +135,26 @@ with what the admin shows.
 **Home**, before anything is saved: "Add your suppliers", and A and C under the purchase orders waiting for
 stock. B is a draft and is not listed. Once suppliers are saved, the ones without an email address are listed.
 
+**Supplier items page** (a saved supplier, then "Items"). Save "Kestrel Supply" with "Kestrel Supply Inc." as
+another spelling, and "Harbor & Vine" with "Harbor and Vine Ltd", before opening their items.
+
+| Supplier | Item | Badges | Under the name |
+|---|---|---|---|
+| Kestrel Supply | Jute Twine Roll | Purchase orders | SKU SMP-TWINE |
+| Kestrel Supply | Packing Tape | Product vendor, Purchase orders | SKU SMP-TAPE |
+| Harbor & Vine | Cork Lid 70 mm | Product vendor | SKU SMP-LID-70 |
+| Harbor & Vine | Glass Jar 250 ml | Product vendor, Purchase orders | SKU SMP-JAR-250 |
+
+- Jute Twine Roll's vendor is `Alder Goods`. It is on Kestrel Supply's list only because it is on purchase
+  order A, so it has no "Product vendor" badge.
+- Every row starts with pack size 1 and empty supplier SKU and lead time.
+- When a line is added to a purchase order, Shopify fills its supplier SKU with the item's own SKU. The app
+  does not show that as a hint. "On purchase orders: …" under the supplier SKU field appears only when a
+  purchase order line has a different supplier SKU, for example one typed into a line of a new draft order.
+- Saving a pack size of 6 and a supplier SKU shows "Saved 1 item." and a "Saved" badge. Saving again with no
+  change shows "Nothing had changed." A pack size of 0 or a lead time over 3650 days is refused, and the typed values
+  stay in the form.
+
 ## Uninstall and reinstall
 - Sample webhooks, from a second terminal (the port is in the `npm run dev` output):
 

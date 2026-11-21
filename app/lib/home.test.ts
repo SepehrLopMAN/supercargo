@@ -256,6 +256,7 @@ function order(n: number, status: PurchaseOrder["status"]): PurchaseOrder {
         variantTitle: null,
         supplierSku: null,
         inventoryItemId: "gid://shopify/InventoryItem/1",
+        sku: null,
         quantity: 10,
         unitCost: null,
       },

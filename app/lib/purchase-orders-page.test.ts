@@ -38,6 +38,7 @@ function order(
         variantTitle: "Blue",
         supplierSku: "AC-100",
         inventoryItemId: ITEM,
+        sku: null,
         quantity: 10,
         unitCost: { amount: "2.50", currencyCode: "GBP" },
       },
