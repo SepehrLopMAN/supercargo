@@ -97,14 +97,20 @@ describe("suppliers", () => {
       email: " orders@zeta.example ",
     });
     await data.suppliers.create({ name: "Acme Trading", leadTimeDays: 14 });
+    await data.suppliers.create({ name: "Çınar Tekstil" });
 
     const list = await data.suppliers.list();
     assert.deepEqual(
       list.map((s) => [s.name, s.email, s.leadTimeDays]),
       [
         ["Acme Trading", null, 14],
+        ["Çınar Tekstil", null, null],
         ["Zeta Ceramics", "orders@zeta.example", null],
       ],
+    );
+    assert.deepEqual(
+      (await data.suppliers.listWithAliases()).map((s) => s.name),
+      ["Acme Trading", "Çınar Tekstil", "Zeta Ceramics"],
     );
   });
 

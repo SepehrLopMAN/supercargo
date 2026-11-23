@@ -121,11 +121,7 @@ describe("handleShopWebhook", () => {
     const shop = await seedShop();
     await handleShopWebhook(testDb.db, "APP_UNINSTALLED", shop.domain);
 
-    const nothingLeft = {
-      action: "shop_data_deleted",
-      shopDeleted: false,
-      sessionsDeleted: 0,
-    };
+    const nothingLeft = { action: "nothing_to_delete" };
     assert.deepEqual(
       await handleShopWebhook(testDb.db, "APP_UNINSTALLED", shop.domain),
       nothingLeft,

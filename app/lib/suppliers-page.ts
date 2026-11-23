@@ -365,3 +365,29 @@ export async function addSpellingsFromForm(
     throw error;
   }
 }
+
+/**
+ * The suppliers page address after a successful submission. `added` is the supplier just
+ * added, for the confirmation at the top. `formKey` keys the "Add a supplier" form: it changes
+ * only when that form itself was saved, so its fields empty then and survive an add from a
+ * suggestion row. A key that is not a plain ID is dropped.
+ */
+export function suppliersPageAfter(
+  added: string | null,
+  formKey: string,
+): string {
+  const params = new URLSearchParams();
+  if (added) params.set("added", added);
+  if (/^[A-Za-z0-9_-]{1,64}$/.test(formKey)) params.set("form", formKey);
+  const query = params.toString();
+  return query ? `/app/suppliers?${query}` : "/app/suppliers";
+}
+
+/** The name of the supplier the address says was just added, if it is still saved. */
+export function addedSupplierName(
+  suppliers: readonly { id: string; name: string }[],
+  addedId: string | null,
+): string | null {
+  if (!addedId) return null;
+  return suppliers.find((supplier) => supplier.id === addedId)?.name ?? null;
+}

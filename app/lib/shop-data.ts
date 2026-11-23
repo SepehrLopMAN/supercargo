@@ -241,6 +241,13 @@ function supplierItemSnapshot(item: SupplierItem): Prisma.InputJsonObject {
 
 export type ShopData = ReturnType<typeof shopData>;
 
+/**
+ * Sorts by name the way the rest of the app does (`localeCompare`). The database sorts by
+ * code point, which puts "Çınar" after "Z".
+ */
+function byName<T extends { name: string }>(rows: T[]): T[] {
+  return rows.sort((a, b) => a.name.localeCompare(b.name));
+}
 export function shopData(db: PrismaClient, scope: ShopScope) {
   const { shopId, actor } = scope;
   if (!shopId)
@@ -285,20 +292,23 @@ export function shopData(db: PrismaClient, scope: ShopScope) {
   }
 
   const suppliers = {
-    list() {
-      return db.supplier.findMany({
-        where: { shopId },
-        orderBy: { name: "asc" },
-      });
+    /** By name, in the same order as the names found in Shopify ("Çınar" among the C's). */
+    async list() {
+      return byName(
+        await db.supplier.findMany({
+          where: { shopId },
+        }),
+      );
     },
 
     /** Like `list`, with every saved spelling of each supplier's name. */
-    listWithAliases() {
-      return db.supplier.findMany({
-        where: { shopId },
-        orderBy: { name: "asc" },
-        include: { aliases: { orderBy: { name: "asc" } } },
-      });
+    async listWithAliases() {
+      return byName(
+        await db.supplier.findMany({
+          where: { shopId },
+          include: { aliases: { orderBy: { name: "asc" } } },
+        }),
+      );
     },
 
     get(id: string) {

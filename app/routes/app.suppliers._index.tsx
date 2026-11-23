@@ -1,16 +1,10 @@
-import { useEffect, useRef, useState } from "react";
 import type {
   ActionFunctionArgs,
+  FetcherWithComponents,
   HeadersFunction,
   LoaderFunctionArgs,
 } from "react-router";
-import {
-  Form,
-  data,
-  useActionData,
-  useLoaderData,
-  useNavigation,
-} from "react-router";
+import { data, useFetcher, useLoaderData, useSearchParams } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import type { LoadProblem } from "../lib/load-problem";
 import { NotFoundError } from "../lib/shop-data";
@@ -20,8 +14,10 @@ import { listProductVendors } from "../lib/shopify/vendors";
 import type { NameSource } from "../lib/supplier-names";
 import {
   addSpellingsFromForm,
+  addedSupplierName,
   createSupplierFromForm,
   loadSuppliersPage,
+  suppliersPageAfter,
 } from "../lib/suppliers-page";
 import type {
   SuggestionRow,
@@ -55,15 +51,18 @@ function rejected(failure: Failure) {
 //   "add"      the form at the bottom of the page
 //   "suggest"  the Add button next to a name found in Shopify
 //   "same"     "Same as <supplier>": saves a found name as a spelling of a saved supplier
+// They post through a fetcher, so a rejected submission leaves the address as it was (a plain
+// form post to an index route leaves "?index" in it).
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { data: shopData, redirect } = await authenticateShop(request);
   const form = await request.formData();
   const intent = form.get("intent");
+  const formKey = String(form.get("formKey") ?? "");
 
   if (intent === "same") {
     try {
       const result = await addSpellingsFromForm(shopData, form);
-      if (result.ok) return redirect("/app/suppliers");
+      if (result.ok) return redirect(suppliersPageAfter(null, formKey));
       return rejected({
         kind: "row",
         heading: "The spelling was not saved",
@@ -80,7 +79,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 
   const result = await createSupplierFromForm(shopData, form);
-  if (result.ok) return redirect("/app/suppliers");
+  if (result.ok) {
+    return redirect(
+      suppliersPageAfter(
+        result.supplierId,
+        intent === "add" ? result.supplierId : formKey,
+      ),
+    );
+  }
   if (intent === "suggest") {
     return rejected({
       kind: "row",
@@ -203,13 +209,24 @@ function SavedSuppliers({
   );
 }
 
-function SuggestionActions({ suggestion }: { suggestion: SuggestionRow }) {
+type Fetcher = FetcherWithComponents<unknown>;
+
+function SuggestionActions({
+  suggestion,
+  fetcher,
+  formKey,
+}: {
+  suggestion: SuggestionRow;
+  fetcher: Fetcher;
+  formKey: string;
+}) {
   const spellings = [suggestion.name, ...suggestion.otherSpellings];
   return (
     <s-stack direction="inline" gap="small-200">
       {suggestion.similarTo.map((supplier) => (
-        <Form method="post" key={supplier.id}>
+        <fetcher.Form method="post" key={supplier.id}>
           <input type="hidden" name="intent" value="same" />
+          <input type="hidden" name="formKey" value={formKey} />
           <input type="hidden" name="supplierId" value={supplier.id} />
           {spellings.map((spelling) => (
             <input
@@ -220,10 +237,11 @@ function SuggestionActions({ suggestion }: { suggestion: SuggestionRow }) {
             />
           ))}
           <s-button type="submit">{`Same as ${supplier.name}`}</s-button>
-        </Form>
+        </fetcher.Form>
       ))}
-      <Form method="post">
+      <fetcher.Form method="post">
         <input type="hidden" name="intent" value="suggest" />
+        <input type="hidden" name="formKey" value={formKey} />
         <input type="hidden" name="name" value={suggestion.name} />
         {suggestion.otherSpellings.map((spelling) => (
           <input
@@ -236,12 +254,20 @@ function SuggestionActions({ suggestion }: { suggestion: SuggestionRow }) {
         <s-button type="submit" accessibilityLabel={`Add ${suggestion.name}`}>
           {suggestion.similarTo.length > 0 ? "Add as new" : "Add"}
         </s-button>
-      </Form>
+      </fetcher.Form>
     </s-stack>
   );
 }
 
-function Suggestions({ suggestions }: { suggestions: SuggestionRow[] }) {
+function Suggestions({
+  suggestions,
+  fetcher,
+  formKey,
+}: {
+  suggestions: SuggestionRow[];
+  fetcher: Fetcher;
+  formKey: string;
+}) {
   if (suggestions.length === 0) return null;
   return (
     <s-section heading="Found in Shopify, not saved yet">
@@ -280,7 +306,11 @@ function Suggestions({ suggestions }: { suggestions: SuggestionRow[] }) {
                 <Sources sources={suggestion.sources} incomplete={false} />
               </s-table-cell>
               <s-table-cell>
-                <SuggestionActions suggestion={suggestion} />
+                <SuggestionActions
+                  suggestion={suggestion}
+                  fetcher={fetcher}
+                  formKey={formKey}
+                />
               </s-table-cell>
             </s-table-row>
           ))}
@@ -290,40 +320,25 @@ function Suggestions({ suggestions }: { suggestions: SuggestionRow[] }) {
   );
 }
 
-/**
- * A number that changes each time the bottom form is saved, used as its React key so its
- * fields start empty again. Adding a supplier from a suggestion row does not change it, so
- * whatever is being typed in the bottom form survives that.
- */
-function useAddFormKey(rejected: boolean): number {
-  const navigation = useNavigation();
-  const [key, setKey] = useState(0);
-  const pending = useRef(false);
-  const submittingAddForm = navigation.formData?.get("intent") === "add";
-
-  useEffect(() => {
-    if (submittingAddForm) {
-      pending.current = true;
-    } else if (navigation.state === "idle" && pending.current) {
-      pending.current = false;
-      if (!rejected) setKey((current) => current + 1);
-    }
-  }, [navigation.state, submittingAddForm, rejected]);
-
-  return key;
-}
-
 export default function Suppliers() {
   const page = useLoaderData<typeof loader>();
-  const failure = useActionData<typeof action>();
+  const fetcher = useFetcher<typeof action>({ key: "suppliers" });
+  const [searchParams] = useSearchParams();
+  // A rejection shows until the next submission starts; a success redirects, which clears it.
+  const failure = fetcher.state === "idle" ? fetcher.data : undefined;
   const formErrors = failure?.kind === "form" ? failure.errors : {};
   const formValues = failure?.kind === "form" ? failure.values : undefined;
-  const addFormKey = useAddFormKey(failure?.kind === "form");
+  const formKey = searchParams.get("form") ?? "";
+  const added = addedSupplierName(page.suppliers, searchParams.get("added"));
   const { missingEmail } = page;
   const incomplete = page.shopifyProblem !== null;
 
   return (
     <s-page heading="Suppliers">
+      {added && !failure ? (
+        <s-banner tone="success">{`Added ${added}.`}</s-banner>
+      ) : null}
+
       {failure?.kind === "row" ? (
         <s-banner tone="critical" heading={failure.heading}>
           {failure.message}
@@ -348,10 +363,14 @@ export default function Suppliers() {
       ) : null}
 
       <SavedSuppliers suppliers={page.suppliers} incomplete={incomplete} />
-      <Suggestions suggestions={page.suggestions} />
+      <Suggestions
+        suggestions={page.suggestions}
+        fetcher={fetcher}
+        formKey={formKey}
+      />
 
       <s-section heading="Add a supplier">
-        <Form method="post" key={addFormKey}>
+        <fetcher.Form method="post" key={formKey}>
           <input type="hidden" name="intent" value="add" />
           <s-stack gap="base">
             {formErrors.form ? (
@@ -385,7 +404,7 @@ export default function Suppliers() {
               Add supplier
             </s-button>
           </s-stack>
-        </Form>
+        </fetcher.Form>
       </s-section>
     </s-page>
   );

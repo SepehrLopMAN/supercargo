@@ -10,9 +10,11 @@ import {
 } from "./shopify/client.ts";
 import {
   addSpellingsFromForm,
+  addedSupplierName,
   createSupplierFromForm,
   lacksEmail,
   loadSuppliersPage,
+  suppliersPageAfter,
   updateSupplierFromForm,
   withoutShopName,
 } from "./suppliers-page.ts";
@@ -677,5 +679,44 @@ describe("supplier forms", () => {
       NotFoundError,
     );
     assert.equal((await theirs.suppliers.get(supplier.id))?.name, "Acme");
+  });
+});
+
+describe("after a submission", () => {
+  test("the address names the added supplier and keys the form", () => {
+    assert.equal(suppliersPageAfter(null, ""), "/app/suppliers");
+    assert.equal(
+      suppliersPageAfter("sup_1", "sup_1"),
+      "/app/suppliers?added=sup_1&form=sup_1",
+    );
+    assert.equal(
+      suppliersPageAfter("sup_2", "sup_1"),
+      "/app/suppliers?added=sup_2&form=sup_1",
+    );
+    assert.equal(
+      suppliersPageAfter(null, "sup_1"),
+      "/app/suppliers?form=sup_1",
+    );
+  });
+
+  test("a form key that is not a plain ID is dropped", () => {
+    assert.equal(
+      suppliersPageAfter("sup_1", "a&b=c"),
+      "/app/suppliers?added=sup_1",
+    );
+    assert.equal(
+      suppliersPageAfter("sup_1", "x".repeat(65)),
+      "/app/suppliers?added=sup_1",
+    );
+  });
+
+  test("the confirmation names a supplier that is still saved", () => {
+    const suppliers = [
+      { id: "sup_1", name: "Acme Trading" },
+      { id: "sup_2", name: "Kestrel Supply" },
+    ];
+    assert.equal(addedSupplierName(suppliers, "sup_2"), "Kestrel Supply");
+    assert.equal(addedSupplierName(suppliers, "gone"), null);
+    assert.equal(addedSupplierName(suppliers, null), null);
   });
 });

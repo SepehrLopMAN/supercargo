@@ -41,7 +41,7 @@ npm run dev
   needed.
 - On a first run, and after `--reset`, the CLI sends the app an `app/uninstalled` webhook for the store by
   itself. The app treats it like any uninstall and deletes what it stored for that store, which on a first run
-  is nothing. The log line then ends in `"shopDeleted":false,"sessionsDeleted":0`.
+  is nothing. The log line then reads `"action":"nothing_to_delete"`.
 - The first page takes 5 to 10 seconds while the development server prepares its files. Later pages are fast.
 
 To start again from an empty app database, stop the CLI and delete `prisma/dev.sqlite`. The next `npm run dev`

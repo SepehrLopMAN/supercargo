@@ -14,6 +14,11 @@ export type WebhookOutcome =
       shopDeleted: boolean;
       sessionsDeleted: number;
     }
+  /**
+   * Uninstall or shop/redact for a store with nothing stored: never seen, or already deleted
+   * by an earlier webhook. Its own name, so the log does not suggest a deletion happened.
+   */
+  | { action: "nothing_to_delete" }
   /** An uninstall that happened before the store's current install. Nothing was changed. */
   | { action: "stale_uninstall_ignored" }
   /** customers/data_request or customers/redact: the app stores no customer data. */
@@ -52,16 +57,10 @@ export async function handleShopWebhook(
       if (triggeredAt && (await installedAfter(db, shop, triggeredAt))) {
         return { action: "stale_uninstall_ignored" };
       }
-      return {
-        action: "shop_data_deleted",
-        ...(await deleteShopData(db, shop)),
-      };
+      return deleteAll(db, shop);
     }
     case "SHOP_REDACT":
-      return {
-        action: "shop_data_deleted",
-        ...(await deleteShopData(db, shop)),
-      };
+      return deleteAll(db, shop);
     case "CUSTOMERS_DATA_REQUEST":
     case "CUSTOMERS_REDACT":
       return { action: "no_customer_data" };
@@ -80,6 +79,17 @@ export function parseTriggeredAt(header: string | null): Date | null {
   if (!header) return null;
   const date = new Date(header);
   return Number.isNaN(date.getTime()) ? null : date;
+}
+
+async function deleteAll(
+  db: PrismaClient,
+  shop: string,
+): Promise<WebhookOutcome> {
+  const deleted = await deleteShopData(db, shop);
+  if (!deleted.shopDeleted && deleted.sessionsDeleted === 0) {
+    return { action: "nothing_to_delete" };
+  }
+  return { action: "shop_data_deleted", ...deleted };
 }
 
 async function installedAfter(
