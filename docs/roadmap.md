@@ -29,10 +29,12 @@ These apply to every milestone. A change that breaks one needs a decision record
 ## M2 · Invoice check
 1. `match()` engine: pairs invoice lines to PO lines, sets flags, checks totals. Pure function, heavily tested.
 2. Upload: type and size limits, storage abstraction, retention rules.
-3. Extraction behind an interface: a fake for tests and development; the Claude implementation once a key is configured.
+3. Extraction behind an interface: a fake for tests and development, and a local reader by default (CSV/XLSX, PDF
+   text layer, open-source OCR for scans, manual entry as the fallback). An AI reader is an optional later
+   implementation, never required (decision 0003).
 4. Review screen: differences per line, a decision per flag, approve.
 5. Approve: unit-cost update (adds the needed write scope), audit entry.
-6. Accuracy harness: synthetic invoices with known answers; reports line accuracy and cost per invoice.
+6. Accuracy harness: synthetic invoices with known answers; reports line accuracy per reader.
 
 ## M3 · Reorder
 1. Suggestion logic with open, unshipped PO quantities counted as on order (tests for partial and full receipt).

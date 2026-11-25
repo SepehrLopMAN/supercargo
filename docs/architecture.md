@@ -5,8 +5,8 @@
 Shopify admin (browser)            App server (Node, React Router)            Outside
  └─ embedded app pages ──session──▶ routes: authenticate → load → lib → render
     (Polaris web components)        app/lib/: plain, tested business logic
-                                    background jobs: invoice reading, emails ──▶ Claude API (reads documents)
-                                    Prisma: SQLite in dev, Postgres later    ──▶ email service (PO emails)
+                                    invoice reader: CSV/XLSX, PDF text, OCR (in the app, no outside service)
+                                    Prisma: SQLite in dev, Postgres later
                                     webhooks (HMAC): uninstall, compliance
                                     public supplier page (one-time token)   ◀── supplier
                          ──GraphQL──▶ Shopify Admin API 2026-10: products, inventory, purchase orders,
@@ -213,10 +213,38 @@ function of its authenticated admin context.
   protected-data review before an App Store listing. Invoice check and dispatch don't.
 - The PO API is read-only, so reorder suggestions end in a CSV for Shopify's PO import.
 
+## Invoice reading
+`app/lib/invoice-reader/` turns an uploaded file into invoice fields behind one interface,
+`InvoiceReader.read(file, options) → { method, header, lines, columns, warnings }`. Every value is a string as
+read (amounts as plain decimal strings) or null, with a confidence from 0 to 100 per field; a reader never
+guesses a number, and never decides whether the invoice is right. `toInvoiceInput` hands the values to
+`match()`. Decision: `docs/decisions/0003-local-invoice-reader.md`.
+
+- **`localInvoiceReader`** (default), all inside the app with open-source libraries and no network request:
+  - CSV: UTF-8 or Windows-1252, delimiter detected (`,` `;` tab `|`), RFC 4180 quoting (`csv.ts`).
+  - XLSX: the first sheet of the workbook, read from the ZIP with `fflate` and a small XML scanner; numbers
+    shown the way Excel shows them, rounded to 15 significant digits on the text (`xlsx.ts`).
+  - PDF with a text layer: `pdfjs-dist` gives the words with positions (`pdf.ts`).
+  - Scanned PDF (fewer than 20 characters of text) and PNG/JPEG: pages rendered with `@napi-rs/canvas`, words
+    read by `tesseract.js` with the English data from `@tesseract.js-data/eng` (`ocr.ts`). At most 5 pages;
+    images over 40 megapixels are refused before decoding (`image-size.ts`).
+  - Positioned words become rows and cells, and cells are lined up under the table header's columns
+    (`layout.ts`). Every format ends in one table reader (`table.ts`): the header row is found by its labels
+    in common spellings (`columns.ts`), lines are rows with an amount and a description or SKU, a totals row
+    (subtotal, tax, shipping, total) ends the table, and the invoice number, date and currency are read from
+    labelled cells. Amounts like `1,234.50`, `1.234,50`, `(5.00)` and `€3.50` are read as text
+    (`values.ts`); dates where day and month could be swapped are left empty with a warning.
+  - The merchant can pick other columns for a CSV or XLSX file (`options.columns`); the detected header texts
+    are returned for that.
+- **`fakeInvoiceReader`** returns a fixed result, for tests and for building the review screen.
+- Anything not read lands as null (`method: "none"` with a warning for unreadable files), so manual entry is
+  always the fallback. An AI reader can be added later as another implementation of the same interface.
+
 ## Flows
-**Invoice check.** Upload invoice and pick the PO → job sends the document and a JSON schema to the Claude
-API → validated lines come back → read PO lines and received quantities → `match()` pairs lines and sets
-flags (plain code) → merchant resolves each flag → approve → unit cost written to Shopify → audit entry.
+**Invoice check.** Upload invoice and pick the PO → the local invoice reader turns the file into header
+fields and lines (values it can't read stay empty) → the merchant checks and completes them → read PO lines
+and received quantities → `match()` pairs lines and sets flags (plain code) → merchant resolves each flag →
+approve → unit cost written to Shopify → audit entry.
 States: Uploaded → Reading → Matched | Needs review → Approved; Reading → Failed → retry. Nothing changes in
 Shopify without approval, even on a perfect match.
 

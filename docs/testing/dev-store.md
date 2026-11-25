@@ -16,6 +16,9 @@ written into this guide; where an old issue and this guide disagree, the guide i
 - The migrations in `prisma/migrations` produce the schema in `prisma/schema.prisma`.
 - The built server starts; `/` and `/auth/login` answer 200.
 - Each webhook route answers 400 to a request without a signature and 401 to one with a wrong signature.
+- The invoice reader (`app/lib/invoice-reader/`) reads the same synthetic invoice from CSV (comma and
+  semicolon with decimal commas), XLSX, a PDF with a text layer, a scanned PDF, PNG and JPEG, with every
+  network call blocked during the tests. It has no page yet; the review screen (#57) will show its output.
 
 Everything behind sign-in is only checked on a store.
 
