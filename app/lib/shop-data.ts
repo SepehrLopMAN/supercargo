@@ -51,6 +51,10 @@ const ITEM_IDS_PER_QUERY = 500;
 const SHOP_DOMAIN = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
 const MAX_DOMAIN_LENGTH = 255;
 const INVENTORY_ITEM_GID = /^gid:\/\/shopify\/InventoryItem\/\d+$/;
+const PURCHASE_ORDER_GID = /^gid:\/\/shopify\/InventoryPurchaseOrder\/\d+$/;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** Order checks written in one call: one page of checks, with room to spare. */
+const MAX_ORDER_CHECKS_PER_WRITE = 100;
 // Deliberately loose: catches typos, leaves real validation to the mail server.
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -237,6 +241,43 @@ function supplierItemSnapshot(item: SupplierItem): Prisma.InputJsonObject {
     packSize: item.packSize,
     leadTimeOverrideDays: item.leadTimeOverrideDays,
   };
+}
+
+export const ORDER_CHECK_STATES = ["waiting", "settled"] as const;
+export type OrderCheckState = (typeof ORDER_CHECK_STATES)[number];
+
+/** What the app found when it worked out a purchase order's receiving state. */
+export interface OrderCheckInput {
+  /** Shopify global ID: gid://shopify/InventoryPurchaseOrder/<number> */
+  purchaseOrderId: string;
+  state: OrderCheckState;
+  name: string;
+  supplierName: string | null;
+  /** YYYY-MM-DD */
+  date: string;
+  totals: {
+    ordered: number;
+    accepted: number;
+    rejected: number;
+    inTransit: number;
+  };
+}
+
+function checkOrderCheck(input: OrderCheckInput): void {
+  const counts = Object.values(input.totals);
+  if (
+    !PURCHASE_ORDER_GID.test(input.purchaseOrderId) ||
+    !(ORDER_CHECK_STATES as readonly string[]).includes(input.state) ||
+    input.name.trim().length === 0 ||
+    input.name.length > MAX_NAME_LENGTH ||
+    (input.supplierName !== null &&
+      input.supplierName.length > MAX_NAME_LENGTH) ||
+    !ISO_DAY.test(input.date) ||
+    counts.length !== 4 ||
+    !counts.every((count) => Number.isSafeInteger(count) && count >= 0)
+  ) {
+    throw new ValidationError("orderCheck", "Invalid purchase order check");
+  }
 }
 
 export type ShopData = ReturnType<typeof shopData>;
@@ -699,6 +740,70 @@ export function shopData(db: PrismaClient, scope: ShopScope) {
     },
   };
 
+  // Receiving states worked out from Shopify (see PurchaseOrderCheck in the schema). Derived
+  // data, so these writes have no audit entries.
+  const orderChecks = {
+    list() {
+      return db.purchaseOrderCheck.findMany({
+        where: { shopId },
+        orderBy: [{ checkedAt: "asc" }, { purchaseOrderId: "asc" }],
+      });
+    },
+
+    /** Saves the latest check of each order, replacing the one before. All or nothing. */
+    async record(checks: readonly OrderCheckInput[], now: Date = new Date()) {
+      if (checks.length > MAX_ORDER_CHECKS_PER_WRITE) {
+        throw new ValidationError("orderCheck", "Too many checks at once");
+      }
+      checks.forEach(checkOrderCheck);
+      if (checks.length === 0) return;
+      const save = () =>
+        db.$transaction(
+          checks.map((check) => {
+            const values = {
+              state: check.state,
+              name: check.name.trim(),
+              supplierName: check.supplierName,
+              date: check.date,
+              ...check.totals,
+              checkedAt: now,
+            };
+            return db.purchaseOrderCheck.upsert({
+              where: {
+                shopId_purchaseOrderId: {
+                  shopId,
+                  purchaseOrderId: check.purchaseOrderId,
+                },
+              },
+              create: {
+                shopId,
+                purchaseOrderId: check.purchaseOrderId,
+                ...values,
+              },
+              update: values,
+            });
+          }),
+        );
+      try {
+        await save();
+      } catch (error) {
+        // Two page loads can create the same order's row at once; the second one then
+        // updates it.
+        if (!isUniqueViolation(error)) throw error;
+        await save();
+      }
+    },
+
+    /** Drops what is remembered about these orders, e.g. ones deleted or back to draft. */
+    async forget(purchaseOrderIds: readonly string[]): Promise<number> {
+      if (purchaseOrderIds.length === 0) return 0;
+      const { count } = await db.purchaseOrderCheck.deleteMany({
+        where: { shopId, purchaseOrderId: { in: [...purchaseOrderIds] } },
+      });
+      return count;
+    },
+  };
+
   const audit = {
     /**
      * For writes made outside this module, e.g. a change sent to Shopify after an approval.
@@ -730,5 +835,5 @@ export function shopData(db: PrismaClient, scope: ShopScope) {
     },
   };
 
-  return { shopId, actor, suppliers, supplierItems, audit };
+  return { shopId, actor, suppliers, supplierItems, orderChecks, audit };
 }

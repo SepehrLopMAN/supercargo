@@ -19,6 +19,8 @@ import type { AdminGraphql } from "./client.ts";
 import { getInventoryItemNames, getInventoryItems } from "./inventory.ts";
 import {
   listPurchaseOrderSupplierNames,
+  getPurchaseOrders,
+  listPurchaseOrderSummaries,
   listPurchaseOrders,
 } from "./purchase-orders.ts";
 import {
@@ -411,6 +413,127 @@ describe("listPurchaseOrders", () => {
     assert.deepEqual(
       order.lines.map((line) => line.variantTitle),
       [null, "Blue / Large", null, null, "Red"],
+    );
+  });
+});
+
+/** An order node as the summaries query returns it: without its lines. */
+const summaryNode = (n: number) => {
+  const node: Record<string, unknown> = { ...poNode(n, []) };
+  delete node.lineItems;
+  return node;
+};
+
+describe("getPurchaseOrders", () => {
+  test("reads the given orders by ID, 20 per query, completing long ones and skipping deleted ones", async () => {
+    const ids = Array.from(
+      { length: 22 },
+      (_, i) => `gid://shopify/InventoryPurchaseOrder/${i + 1}`,
+    );
+    const { graphql, calls } = fakeGraphql({
+      PurchaseOrdersById: [
+        {
+          data: {
+            nodes: [
+              poNode(1, [poLine(1)], page(true, "line-cursor")),
+              null,
+              // An ID of another type comes back without the order's fields.
+              {},
+              ...Array.from({ length: 17 }, (_, i) => poNode(i + 4, [])),
+            ],
+          },
+        },
+        { data: { nodes: [poNode(21, []), poNode(22, [poLine(5)])] } },
+      ],
+      PurchaseOrderLines: [
+        {
+          data: {
+            inventoryPurchaseOrder: {
+              lineItems: { nodes: [poLine(2)], pageInfo: page(false) },
+            },
+          },
+        },
+      ],
+    });
+
+    const orders = await getPurchaseOrders(graphql, ids, noSleep);
+
+    assert.equal(orders.length, 20);
+    assert.deepEqual(
+      orders[0].lines.map((line) => line.title),
+      ["Item 1", "Item 2"],
+    );
+    assert.equal(orders[19].name, "#PO22");
+    assert.deepEqual(
+      calls.map((call) => call.operation),
+      ["PurchaseOrdersById", "PurchaseOrderLines", "PurchaseOrdersById"],
+    );
+    assert.equal((calls[0].variables.ids as string[]).length, 20);
+    assert.deepEqual(calls[2].variables.ids, ids.slice(20));
+  });
+
+  test("no IDs, no query", async () => {
+    const { graphql, calls } = fakeGraphql({});
+    assert.deepEqual(await getPurchaseOrders(graphql, []), []);
+    assert.equal(calls.length, 0);
+  });
+});
+
+describe("listPurchaseOrderSummaries", () => {
+  test("reads every order without lines, 250 per query", async () => {
+    const first = summaryNode(1);
+    const second = summaryNode(2);
+    const { graphql, calls } = fakeGraphql({
+      PurchaseOrderSummaries: [
+        {
+          data: {
+            inventoryPurchaseOrders: {
+              nodes: [first],
+              pageInfo: page(true, "c1"),
+            },
+          },
+        },
+        {
+          data: {
+            inventoryPurchaseOrders: {
+              nodes: [{ ...second, origin: null }],
+              pageInfo: page(false),
+            },
+          },
+        },
+      ],
+    });
+    const orders = await listPurchaseOrderSummaries(graphql);
+    assert.deepEqual(
+      orders.map((order) => [order.name, order.status, order.supplierName]),
+      [
+        ["#PO1", "ORDERED", "Acme Trading"],
+        ["#PO2", "DRAFT", null],
+      ],
+    );
+    assert.equal("lines" in orders[0], false);
+    assert.deepEqual(
+      calls.map((call) => [call.variables.first, call.variables.after ?? null]),
+      [
+        [250, null],
+        [250, "c1"],
+      ],
+    );
+  });
+
+  test("stops with a limit error past 5,000 orders", async () => {
+    const node = summaryNode(1);
+    const reply = {
+      data: {
+        inventoryPurchaseOrders: { nodes: [node], pageInfo: page(true, "c") },
+      },
+    };
+    const { graphql } = fakeGraphql({
+      PurchaseOrderSummaries: Array.from({ length: 21 }, () => reply),
+    });
+    await assert.rejects(
+      listPurchaseOrderSummaries(graphql),
+      ShopifyLimitError,
     );
   });
 });

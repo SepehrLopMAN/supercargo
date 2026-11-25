@@ -7,13 +7,17 @@ import {
   parsePage,
   receivedSummary,
 } from "./purchase-orders-page.ts";
+import type { PurchaseOrderRow } from "./purchase-orders-page.ts";
 import {
   ShopifyAccessError,
   ShopifyGraphqlError,
   ShopifyLimitError,
   ShopifyThrottledError,
 } from "./shopify/client.ts";
-import type { PurchaseOrder } from "./shopify/purchase-orders.ts";
+import type {
+  PurchaseOrder,
+  PurchaseOrderSummary,
+} from "./shopify/purchase-orders.ts";
 import type { Shipment } from "./shopify/shipments.ts";
 
 const ITEM = "gid://shopify/InventoryItem/1";
@@ -64,18 +68,49 @@ const received = (accepted: number, rejected = 0): Shipment => ({
   ],
 });
 
+/** An order as the list read returns it: without its lines. */
+function withoutLines(order: PurchaseOrder): PurchaseOrderSummary {
+  return {
+    id: order.id,
+    name: order.name,
+    status: order.status,
+    currency: order.currency,
+    supplierName: order.supplierName,
+    createdAt: order.createdAt,
+    orderedAt: order.orderedAt,
+  };
+}
+
 function sources(
   orders: PurchaseOrder[],
   shipments: Record<string, Shipment[]> = {},
 ) {
   const shipmentCalls: string[] = [];
+  const orderCalls: string[][] = [];
+  const recorded: PurchaseOrderRow[][] = [];
   return {
     shipmentCalls,
-    listOrders: async () => orders,
+    orderCalls,
+    recorded,
+    ...listedAs(orders),
+    getOrders: async (ids: string[]) => {
+      orderCalls.push(ids);
+      return orders.filter((order) => ids.includes(order.id));
+    },
     listShipments: async (id: string) => {
       shipmentCalls.push(id);
       return shipments[id] ?? [];
     },
+    recordRows: async (rows: PurchaseOrderRow[]) => {
+      recorded.push(rows);
+    },
+  };
+}
+
+/** The list read: the orders without their lines. */
+function listedAs(orders: PurchaseOrder[]) {
+  return {
+    listSummaries: async () => orders.map(withoutLines),
   };
 }
 
@@ -166,11 +201,36 @@ describe("loadPurchaseOrdersPage", () => {
       ["#PO3", "#PO2", "#PO1"],
     );
     assert.equal(fake.shipmentCalls.length, 3);
+    // Lines are read for the visible orders only, in one call.
+    assert.deepEqual(fake.orderCalls, [
+      [orders[2].id, orders[1].id, orders[0].id],
+    ]);
+    assert.deepEqual(
+      fake.recorded.map((rows) => rows.map((row) => row.name)),
+      [["#PO3", "#PO2", "#PO1"]],
+    );
 
     // A page past the end shows the last page instead of an empty one.
     const beyond = await loadPurchaseOrdersPage(sources(orders), 99);
     assert.ok(beyond.ok);
     assert.equal(beyond.page, 2);
+  });
+
+  test("an order deleted after the list was read is left out", async () => {
+    const kept = order(1);
+    const deleted = order(2);
+    const fake = {
+      ...sources([kept, deleted]),
+      getOrders: async () => [kept],
+    };
+    const page = await loadPurchaseOrdersPage(fake, 1);
+    assert.ok(page.ok);
+    assert.deepEqual(
+      page.orders.map((row) => row.name),
+      ["#PO1"],
+    );
+    assert.equal(page.totalOrders, 2);
+    assert.deepEqual(fake.shipmentCalls, [kept.id]);
   });
 
   test("a unit cost is shown with the currency's decimals", async () => {
@@ -218,9 +278,10 @@ describe("loadPurchaseOrdersPage", () => {
     ];
     for (const [error, problem] of cases) {
       const failing = {
-        listOrders: async () => {
+        listSummaries: async () => {
           throw error;
         },
+        getOrders: async () => [],
         listShipments: async () => [],
       };
       assert.deepEqual(await loadPurchaseOrdersPage(failing, 1), {
@@ -232,7 +293,8 @@ describe("loadPurchaseOrdersPage", () => {
     // A failure while reading shipments is reported the same way.
     const po = order(1);
     const failingShipments = {
-      listOrders: async () => [po],
+      ...listedAs([po]),
+      getOrders: async () => [po],
       listShipments: async () => {
         throw new ShopifyThrottledError(4);
       },
@@ -251,9 +313,10 @@ describe("loadPurchaseOrdersPage", () => {
     const denied = new ShopifyAccessError("Access denied");
     await loadPurchaseOrdersPage(
       {
-        listOrders: async () => {
+        listSummaries: async () => {
           throw denied;
         },
+        getOrders: async () => [],
         listShipments: async () => [],
         reportFailure,
       },
@@ -263,7 +326,8 @@ describe("loadPurchaseOrdersPage", () => {
     const po = order(1);
     await loadPurchaseOrdersPage(
       {
-        listOrders: async () => [po],
+        ...listedAs([po]),
+        getOrders: async () => [po],
         listShipments: async () => {
           throw throttled;
         },
@@ -280,7 +344,8 @@ describe("loadPurchaseOrdersPage", () => {
     reports.length = 0;
     await loadPurchaseOrdersPage(
       {
-        listOrders: async () => [po],
+        ...listedAs([po]),
+        getOrders: async () => [po],
         listShipments: async () => [],
         reportFailure,
       },
@@ -289,9 +354,10 @@ describe("loadPurchaseOrdersPage", () => {
     await assert.rejects(
       loadPurchaseOrdersPage(
         {
-          listOrders: async () => {
+          listSummaries: async () => {
             throw new TypeError("bug");
           },
+          getOrders: async () => [],
           listShipments: async () => [],
           reportFailure,
         },
@@ -306,9 +372,10 @@ describe("loadPurchaseOrdersPage", () => {
     const redirect = new Response(null, { status: 401 });
     for (const thrown of [redirect, new TypeError("bug")]) {
       const failing = {
-        listOrders: async () => {
+        listSummaries: async () => {
           throw thrown;
         },
+        getOrders: async () => [],
         listShipments: async () => [],
       };
       await assert.rejects(

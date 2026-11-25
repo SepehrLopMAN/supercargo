@@ -17,7 +17,10 @@ import type { LoadProblem } from "../lib/load-problem";
 import { parsePage } from "../lib/purchase-orders-page";
 import { NotFoundError } from "../lib/shop-data";
 import { getInventoryItemNames } from "../lib/shopify/inventory";
-import { listPurchaseOrders } from "../lib/shopify/purchase-orders";
+import {
+  getPurchaseOrders,
+  listPurchaseOrderSummaries,
+} from "../lib/shopify/purchase-orders";
 import { getShopName } from "../lib/shopify/shop";
 import { listVariantsByVendor } from "../lib/shopify/variants";
 import { listProductVendors } from "../lib/shopify/vendors";
@@ -47,7 +50,8 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       listSuppliers: () => shopData.suppliers.listWithAliases(),
       listVendors: () => listProductVendors(graphql),
       getShopName: () => getShopName(graphql),
-      listOrders: () => listPurchaseOrders(graphql),
+      listOrders: () => listPurchaseOrderSummaries(graphql),
+      getOrders: (ids) => getPurchaseOrders(graphql, ids),
       listVariantsByVendor: (vendors) => listVariantsByVendor(graphql, vendors),
       getItemNames: (ids) => getInventoryItemNames(graphql, ids),
       listLinksForSupplier: (id) => shopData.supplierItems.listForSupplier(id),

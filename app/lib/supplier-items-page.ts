@@ -17,7 +17,10 @@ import {
 } from "./shop-data.ts";
 import type { ShopData } from "./shop-data.ts";
 import type { StockItem } from "./shopify/inventory.ts";
-import type { PurchaseOrder } from "./shopify/purchase-orders.ts";
+import type {
+  PurchaseOrder,
+  PurchaseOrderSummary,
+} from "./shopify/purchase-orders.ts";
 import { matchNames } from "./supplier-names.ts";
 import { shopifySightings } from "./suppliers-page.ts";
 import type { SavedSupplier } from "./suppliers-page.ts";
@@ -101,7 +104,10 @@ export interface SupplierItemSources {
   listSuppliers: () => Promise<SavedSupplier[]>;
   listVendors: () => Promise<string[]>;
   getShopName: () => Promise<string | null>;
-  listOrders: () => Promise<PurchaseOrder[]>;
+  /** Every purchase order, without lines: their supplier names. */
+  listOrders: () => Promise<PurchaseOrderSummary[]>;
+  /** The given orders with their lines: only the supplier's own are read. */
+  getOrders: (ids: string[]) => Promise<PurchaseOrder[]>;
   /** Variants of the products with one of these vendor names; Shopify may match loosely. */
   listVariantsByVendor: (vendors: string[]) => Promise<StockItem[]>;
   /** Names for inventory items by ID; an item that no longer exists is absent. */
@@ -199,15 +205,30 @@ export async function loadSupplierItemsPage(
     ),
   ];
 
-  // 2. The items Shopify ties to those spellings.
-  const variants =
+  // 2. The items Shopify ties to those spellings: variants by vendor, and the lines of the
+  //    supplier's own purchase orders (the other orders' lines are never read).
+  const ownOrderIds = orderList
+    .filter(
+      (order) =>
+        order.supplierName !== null && isOwnSpelling(order.supplierName),
+    )
+    .map((order) => order.id);
+  const [variants, ownOrders] = await Promise.all([
     vendorNames.length > 0
-      ? await readFromShopify(
+      ? readFromShopify(
           "variants by vendor",
           () => sources.listVariantsByVendor(vendorNames),
           report,
         )
-      : { ok: true as const, value: [] };
+      : { ok: true as const, value: [] },
+    ownOrderIds.length > 0
+      ? readFromShopify(
+          "purchase orders of the supplier",
+          () => sources.getOrders(ownOrderIds),
+          report,
+        )
+      : { ok: true as const, value: [] },
+  ]);
 
   const found = new Map<string, FoundItem>();
   for (const variant of variants.ok ? variants.value : []) {
@@ -222,7 +243,7 @@ export async function loadSupplierItemsPage(
       orderSkuDate: "",
     });
   }
-  for (const order of orderList) {
+  for (const order of ownOrders.ok ? ownOrders.value : []) {
     if (order.supplierName === null || !isOwnSpelling(order.supplierName)) {
       continue;
     }
@@ -351,15 +372,17 @@ export async function loadSupplierItemsPage(
       ? vendors.problem
       : !orders.ok
         ? orders.problem
-        : !variants.ok
-          ? variants.problem
-          : !names.ok
-            ? names.problem
-            : // Without the store's name, the vendor name Shopify writes on a product saved
-              // without one cannot be told from a supplier's.
-              !shopName.ok
-              ? shopName.problem
-              : null,
+        : !ownOrders.ok
+          ? ownOrders.problem
+          : !variants.ok
+            ? variants.problem
+            : !names.ok
+              ? names.problem
+              : // Without the store's name, the vendor name Shopify writes on a product saved
+                // without one cannot be told from a supplier's.
+                !shopName.ok
+                ? shopName.problem
+                : null,
   };
 }
 

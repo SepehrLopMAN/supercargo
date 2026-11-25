@@ -59,6 +59,31 @@ export type PurchaseOrderLinesQuery = { inventoryPurchaseOrder?: AdminTypes.Mayb
         & { unitCost?: AdminTypes.Maybe<Pick<AdminTypes.MoneyV2, 'amount' | 'currencyCode'>>, inventoryItem?: AdminTypes.Maybe<Pick<AdminTypes.InventoryItem, 'id' | 'sku'>> }
       )>, pageInfo: Pick<AdminTypes.PageInfo, 'hasNextPage' | 'endCursor'> } }> };
 
+export type PurchaseOrdersByIdQueryVariables = AdminTypes.Exact<{
+  ids: Array<AdminTypes.Scalars['ID']['input']> | AdminTypes.Scalars['ID']['input'];
+  lines: AdminTypes.Scalars['Int']['input'];
+}>;
+
+
+export type PurchaseOrdersByIdQuery = { nodes: Array<AdminTypes.Maybe<{} | (
+      Pick<AdminTypes.InventoryPurchaseOrder, 'id' | 'name' | 'status' | 'currency' | 'dateCreated' | 'orderedAt'>
+      & { origin?: AdminTypes.Maybe<Pick<AdminTypes.InventorySupplierSnapshot, 'supplierName'>>, lineItems: { nodes: Array<(
+          Pick<AdminTypes.InventoryPurchaseOrderLineItem, 'id' | 'title' | 'variantTitle' | 'supplierSku' | 'totalQuantity'>
+          & { unitCost?: AdminTypes.Maybe<Pick<AdminTypes.MoneyV2, 'amount' | 'currencyCode'>>, inventoryItem?: AdminTypes.Maybe<Pick<AdminTypes.InventoryItem, 'id' | 'sku'>> }
+        )>, pageInfo: Pick<AdminTypes.PageInfo, 'hasNextPage' | 'endCursor'> } }
+    )>> };
+
+export type PurchaseOrderSummariesQueryVariables = AdminTypes.Exact<{
+  first: AdminTypes.Scalars['Int']['input'];
+  after?: AdminTypes.InputMaybe<AdminTypes.Scalars['String']['input']>;
+}>;
+
+
+export type PurchaseOrderSummariesQuery = { inventoryPurchaseOrders: { nodes: Array<(
+      Pick<AdminTypes.InventoryPurchaseOrder, 'id' | 'name' | 'status' | 'currency' | 'dateCreated' | 'orderedAt'>
+      & { origin?: AdminTypes.Maybe<Pick<AdminTypes.InventorySupplierSnapshot, 'supplierName'>> }
+    )>, pageInfo: Pick<AdminTypes.PageInfo, 'hasNextPage' | 'endCursor'> } };
+
 export type PurchaseOrderSuppliersQueryVariables = AdminTypes.Exact<{
   first: AdminTypes.Scalars['Int']['input'];
   after?: AdminTypes.InputMaybe<AdminTypes.Scalars['String']['input']>;
@@ -141,6 +166,8 @@ interface GeneratedQueryTypes {
   "#graphql\n  query ShopName {\n    shop {\n      name\n    }\n  }\n": {return: ShopNameQuery, variables: ShopNameQueryVariables},
   "#graphql\n  query VariantsByVendor($first: Int!, $after: String, $query: String!) {\n    productVariants(first: $first, after: $after, query: $query) {\n      nodes {\n        title\n        product {\n          title\n          vendor\n        }\n        inventoryItem {\n          id\n          sku\n        }\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n": {return: VariantsByVendorQuery, variables: VariantsByVendorQueryVariables},
   "#graphql\n  query ProductVendors($first: Int!, $after: String) {\n    productVendors(first: $first, after: $after) {\n      nodes\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n": {return: ProductVendorsQuery, variables: ProductVendorsQueryVariables},
+  "#graphql\n  query PurchaseOrdersById($ids: [ID!]!, $lines: Int!) {\n    nodes(ids: $ids) {\n      ... on InventoryPurchaseOrder {\n        id\n        name\n        status\n        currency\n        dateCreated\n        orderedAt\n        origin {\n          supplierName\n        }\n        lineItems(first: $lines) {\n          nodes {\n            id\n            title\n            variantTitle\n            supplierSku\n            totalQuantity\n            unitCost {\n              amount\n              currencyCode\n            }\n            inventoryItem {\n              id\n              sku\n            }\n          }\n          pageInfo {\n            hasNextPage\n            endCursor\n          }\n        }\n      }\n    }\n  }\n": {return: PurchaseOrdersByIdQuery, variables: PurchaseOrdersByIdQueryVariables},
+  "#graphql\n  query PurchaseOrderSummaries($first: Int!, $after: String) {\n    inventoryPurchaseOrders(first: $first, after: $after) {\n      nodes {\n        id\n        name\n        status\n        currency\n        dateCreated\n        orderedAt\n        origin {\n          supplierName\n        }\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n": {return: PurchaseOrderSummariesQuery, variables: PurchaseOrderSummariesQueryVariables},
 }
 
 interface GeneratedMutationTypes {

@@ -34,6 +34,16 @@ async function seedShop() {
     supplierId: supplier.id,
     inventoryItemId: "gid://shopify/InventoryItem/1001",
   });
+  await data.orderChecks.record([
+    {
+      purchaseOrderId: "gid://shopify/InventoryPurchaseOrder/1",
+      state: "waiting",
+      name: "#PO1",
+      supplierName: "Acme Trading",
+      date: "2026-01-02",
+      totals: { ordered: 10, accepted: 0, rejected: 0, inTransit: 0 },
+    },
+  ]);
   await testDb.db.session.create({
     data: {
       id: `offline_${domain}`,
@@ -75,6 +85,7 @@ describe("handleShopWebhook", () => {
     const counts = await rowsByTable(shop.shopId);
     assert.deepEqual(Object.keys(counts), [
       "AuditEntry",
+      "PurchaseOrderCheck",
       "Supplier",
       "SupplierAlias",
       "SupplierItem",

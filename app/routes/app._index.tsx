@@ -5,7 +5,10 @@ import { loadHomePage } from "../lib/home";
 import type { HomePage } from "../lib/home";
 import type { LoadProblem } from "../lib/load-problem";
 import { receivedSummary } from "../lib/purchase-orders-page";
-import { listPurchaseOrders } from "../lib/shopify/purchase-orders";
+import {
+  getPurchaseOrders,
+  listPurchaseOrderSummaries,
+} from "../lib/shopify/purchase-orders";
 import { listShipmentsForPurchaseOrder } from "../lib/shopify/shipments";
 import { ORDER_STATUS } from "../order-labels";
 import { authenticateShop, logLoadFailure } from "../shop.server";
@@ -14,11 +17,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { data: shopData, graphql } = await authenticateShop(request);
   return loadHomePage({
     listSuppliers: () => shopData.suppliers.list(),
-    // The same reads as the purchase orders page. The list of orders is read in full; the
-    // receiving state, which costs several queries per order, only for the newest page.
+    // Open orders of any age: the list without lines, then a few orders checked per load.
     orders: {
-      listOrders: () => listPurchaseOrders(graphql),
+      listSummaries: () => listPurchaseOrderSummaries(graphql),
+      getOrders: (ids) => getPurchaseOrders(graphql, ids),
       listShipments: (id) => listShipmentsForPurchaseOrder(graphql, id),
+      listChecks: () => shopData.orderChecks.list(),
+      recordChecks: (checks) => shopData.orderChecks.record(checks),
+      forgetChecks: (ids) => shopData.orderChecks.forget(ids),
       reportFailure: logLoadFailure,
     },
   });
@@ -42,14 +48,13 @@ function plural(count: number, one: string, many: string): string {
 /** Shown when nothing that was checked needs the merchant. */
 function NothingFound({ home }: { home: HomePage }) {
   if (home.ordersUnchecked > 0) {
-    // Older orders were not looked at, so this must not read as "all clear".
+    // Some orders were not looked at yet, so this must not read as "all clear".
     return (
-      <s-section
-        heading={`No open purchase orders among the ${home.ordersChecked} most recent`}
-      >
+      <s-section heading="No open purchase orders found so far">
         <s-paragraph>
           Every saved supplier has an email address.{" "}
-          {`${plural(home.ordersUnchecked, "older purchase order was", "older purchase orders were")} not checked. `}
+          {`${plural(home.ordersUnchecked, "placed purchase order has", "placed purchase orders have")} not been checked yet. `}
+          A few are checked each time this page opens: reload it to check more.{" "}
           <s-link href="/app/purchase-orders">See all purchase orders</s-link>
         </s-paragraph>
       </s-section>
@@ -60,7 +65,7 @@ function NothingFound({ home }: { home: HomePage }) {
       <s-paragraph>
         Every saved supplier has an email address.{" "}
         {home.ordersChecked === 0
-          ? "This store has no purchase orders yet."
+          ? "No purchase order has been placed yet."
           : "No purchase order is waiting for stock."}
       </s-paragraph>
     </s-section>
@@ -158,13 +163,13 @@ function OpenOrders({ home }: { home: HomePage }) {
   );
 }
 
-/** Says that older orders were not looked at, whatever else the page shows. */
+/** Says that some orders were not looked at yet, whatever else the page shows. */
 function UncheckedOrders({ home }: { home: HomePage }) {
   return (
     <s-section>
       <s-paragraph>
-        {`Only the ${home.ordersChecked} most recent purchase orders were checked. `}
-        {`${plural(home.ordersUnchecked, "older one was", "older ones were")} not. `}
+        {`${plural(home.ordersUnchecked, "placed purchase order has", "placed purchase orders have")} not been checked yet, so this list may be incomplete. `}
+        A few are checked each time this page opens: reload it to check more.{" "}
         <s-link href="/app/purchase-orders">See all purchase orders</s-link>
       </s-paragraph>
     </s-section>

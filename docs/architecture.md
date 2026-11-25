@@ -26,6 +26,7 @@ Ours (every table has `shopId`):
 | InvoiceLine | qtyInvoiced, unitPrice, confidence, flag, poLineId | `flag`: none, qty, price, unmatched, low_confidence; set by code only |
 | Dispatch | poId, status, eta, tokenHash, supplierNote, expiresAt | Only the token's hash is stored |
 | ReorderRun / ReorderLine | coverDays; dailySales, onHand, incoming, suggestedQty, finalQty | The merchant's edit is kept next to the suggestion |
+| PurchaseOrderCheck | purchaseOrderId, state, name, supplierName, date, totals, checkedAt | The receiving state of a placed purchase order as last worked out from Shopify (`waiting` or `settled`). Derived data: replaced or deleted freely, no audit entries |
 | AuditEntry | actor, action, entityType, entityId, before, after | Every write and approval; append-only |
 
 ### Shop scoping
@@ -49,27 +50,47 @@ line items (acceptedQuantity, rejectedQuantity, unreceivedQuantity), orders (qua
 ## Pages
 | Route | Shows | Logic |
 |---|---|---|
-| `/app` | What needs the merchant: suppliers without an email address, and placed purchase orders still waiting for stock among the newest page of orders. A plain message when there is nothing | `app/lib/home.ts` (pure `buildHomePage`; receiving state comes from the purchase orders page's loader, so both pages agree) |
+| `/app` | What needs the merchant: suppliers without an email address, and placed purchase orders of any age still waiting for stock. A plain message when there is nothing | `app/lib/home.ts` (pure `buildHomePage`), `app/lib/open-orders.ts` (which orders to check per load; the receiving state comes from the same `toRow` as the purchase orders page, so both pages agree) |
 | `/app/purchase-orders` | Purchase orders, newest first, 20 per page; per line: ordered, accepted, rejected, in transit, not shipped | `app/lib/receiving.ts` (pure join of an order and its shipments), `app/lib/purchase-orders-page.ts` (paging, row building, error mapping) |
 | `/app/suppliers` | Saved suppliers (email, lead time, a flag when the email is missing), supplier names found in Shopify that are not saved yet, and a form to add one | `app/lib/supplier-names.ts` (pure grouping and matching of names), `app/lib/suppliers-page.ts` (loading, form parsing, create and update) |
 | `/app/suppliers/:id` | Edit one supplier's name, email and lead time | `app/lib/suppliers-page.ts` |
 | `/app/suppliers/:id/items` | The items bought from one supplier: pack size, supplier SKU and a lead time of its own per item | `app/lib/supplier-items-page.ts` |
 
-**Home.** The home page reads the saved suppliers and the first page of `loadPurchaseOrdersPage` (the newest
-`ORDERS_PER_PAGE` orders) side by side. An order is listed when it is placed and a line that can be matched to
-shipments still has units to come; rejected units count as arrived. A draft, a received order, an order without
-quantities and an order whose only outstanding line belongs to a deleted product are never listed, because
-nothing the merchant does would clear them. When the store has more orders than were checked, the page says how
-many were not, and does not claim that nothing needs attention. If purchase orders can't be read, the supplier
-half is still shown with a warning.
+**Home.** The home page reads the saved suppliers and looks for open purchase orders side by side. An order
+is open when it is placed and a line that can be matched to shipments still has units to come; rejected units
+count as arrived. A draft, a received order, an order without quantities and an order whose only outstanding
+line belongs to a deleted product are never listed, because nothing the merchant does would clear them. If
+purchase orders can't be read, the supplier half is still shown with a warning.
 
-Known limits: open orders older than the newest page are not found. The list of orders is read in full on every
-load of the home page, as on the purchase orders page, and one failed shipment read fails the whole order half.
+**Open orders of any age** (`app/lib/open-orders.ts`). A received order stays `ORDERED` in Shopify forever, and
+working out an order's receiving state costs about three queries, so the app does not check every order on
+every load. It reads the list of orders without lines (`listPurchaseOrderSummaries`, a query per 250 orders),
+and remembers the result of each check in `PurchaseOrderCheck` as `waiting` or `settled`. Each load checks at
+most `CHECKS_PER_LOAD` (20) placed orders, with their lines read in one query (`getPurchaseOrders`):
+
+1. up to half the budget for orders last seen waiting, the longest unchecked first, so their totals stay current;
+2. orders never checked, newest first;
+3. the rest of the waiting ones;
+4. settled orders last checked more than 7 days ago, in case one was reopened (for example a new transfer on a
+   received order).
+
+The page lists every placed order last seen waiting, newest first, with the totals of its last check. While some
+placed orders have never been checked, the page says how many and does not claim that nothing needs attention;
+a store with 5,000 orders is fully checked after 250 loads, and one with 100 after 5. Checks of orders that are
+deleted in Shopify or back to draft are forgotten. A Shopify failure keeps the checks finished before it. The
+purchase orders page also records what it works out for the placed orders it shows, so the two pages share
+their results.
+
+Known limits: totals shown for a waiting order can be up to a few loads old when more than 10 orders are
+waiting. A settled order that is reopened is listed again within 7 days of its last check, or at once when its
+page of the purchase orders list is opened. The list read stops with a limit error after 5,000 orders. Nothing
+runs in the background: orders are only checked while someone opens a page.
 
 **Received state.** A purchase order's own status never becomes "received", so `deriveReceiving` works it out
 from shipment lines, which are keyed by inventory item. When an order lists one item on several lines, received
 units fill those lines in order and any surplus is shown as over-received on the last. Items that arrived
-without being on the order are reported, not dropped. Shipments are fetched only for the orders on the visible
+without being on the order are reported, not dropped. The list of orders is read without lines; lines (one
+query for the page) and shipments are fetched only for the orders on the visible
 page. A Shopify API failure is shown on the page as a plain-language message; nothing is partially rendered.
 
 **Supplier names.** Shopify has no supplier record that products point at. Names exist as free text in two
@@ -121,7 +142,8 @@ vendor then cannot be told from the supplier's.
 The limits on pack size, lead time and SKU length live in `app/lib/limits.ts`, shared by the data layer, the
 form parser and the form fields.
 
-Known limits: the page reads the vendor list, every purchase order and the supplier's variants on each load,
+Known limits: the page reads the vendor list, every purchase order (without lines), the lines of the
+supplier's own purchase orders and the supplier's variants on each load,
 and stops with a limit error after 2,000 variants for one group of vendor names. An inventory item ID in a
 hand-made request is checked for its form, not for existing in the store, and "Move to this supplier" can
 move any saved item of the shop, not only one Shopify ties to this supplier. A saved item can be reset to the
@@ -156,7 +178,7 @@ function of its authenticated admin context.
 | Module | Reads |
 |---|---|
 | `client.ts` | `runQuery` (one query, typed errors, throttle retries) and `fetchAll` (a connection to its end) |
-| `purchase-orders.ts` | Purchase orders with all their lines |
+| `purchase-orders.ts` | Purchase orders with all their lines; the list without lines (`listPurchaseOrderSummaries`); chosen orders by ID with their lines (`getPurchaseOrders`) |
 | `shipments.ts` | Transfers → shipments → shipment lines for a purchase order, and received totals per item |
 | `inventory.ts` | Inventory items by ID: SKU, vendor, unit cost, stock per location; or only their names |
 | `variants.ts` | Variants of the products with given vendor names, as stock items |

@@ -6,10 +6,14 @@
 
 import type {
   PurchaseOrderLinesQuery,
+  PurchaseOrderSummariesQuery,
   PurchaseOrderSuppliersQuery,
+  PurchaseOrdersByIdQuery,
   PurchaseOrdersQuery,
 } from "../../types/admin.generated.d.ts";
 import {
+  ShopifyResponseError,
+  chunk,
   fetchAll,
   nextCursor,
   runQuery,
@@ -95,6 +99,47 @@ const PURCHASE_ORDER_LINES = `#graphql
   }
 `;
 
+// The same fields as PURCHASE_ORDERS, for orders chosen by ID. At most ORDERS_PER_PAGE IDs per
+// query, so the requested cost stays as low as one page of the list.
+const PURCHASE_ORDERS_BY_ID = `#graphql
+  query PurchaseOrdersById($ids: [ID!]!, $lines: Int!) {
+    nodes(ids: $ids) {
+      ... on InventoryPurchaseOrder {
+        id
+        name
+        status
+        currency
+        dateCreated
+        orderedAt
+        origin {
+          supplierName
+        }
+        lineItems(first: $lines) {
+          nodes {
+            id
+            title
+            variantTitle
+            supplierSku
+            totalQuantity
+            unitCost {
+              amount
+              currencyCode
+            }
+            inventoryItem {
+              id
+              sku
+            }
+          }
+          pageInfo {
+            hasNextPage
+            endCursor
+          }
+        }
+      }
+    }
+  }
+`;
+
 export type PurchaseOrderStatus = "DRAFT" | "ORDERED";
 
 export interface PurchaseOrderLine {
@@ -139,9 +184,73 @@ function toLine(node: LineNode): PurchaseOrderLine {
   };
 }
 
+/** An order node as both order queries return it, with its first page of lines. */
+interface OrderWithFirstLines {
+  id: string;
+  name: string;
+  status: PurchaseOrderStatus;
+  currency: string;
+  dateCreated: string;
+  orderedAt?: string | null;
+  origin?: { supplierName?: string | null } | null;
+  lineItems: {
+    nodes: LineNode[];
+    pageInfo: { hasNextPage: boolean; endCursor?: string | null };
+  };
+}
+
+/** Completes an order's lines with follow-up queries when the first page did not hold them all. */
+async function withAllLines(
+  graphql: AdminGraphql,
+  node: OrderWithFirstLines,
+  options: RunOptions,
+): Promise<PurchaseOrder> {
+  const lineNodes: LineNode[] = [...node.lineItems.nodes];
+  if (node.lineItems.pageInfo.hasNextPage) {
+    const rest = await fetchAll<LineNode>(
+      `Lines of purchase order ${node.name}`,
+      async (after) => {
+        const data = await runQuery<PurchaseOrderLinesQuery>(
+          graphql,
+          PURCHASE_ORDER_LINES,
+          { id: node.id, first: LINES_PER_PAGE, after },
+          options,
+        );
+        return data.inventoryPurchaseOrder?.lineItems;
+      },
+      {
+        after: nextCursor(
+          `Lines of purchase order ${node.name}`,
+          node.lineItems.pageInfo,
+        ),
+      },
+    );
+    lineNodes.push(...rest);
+  }
+  return {
+    ...toSummary(node),
+    lines: lineNodes.map(toLine),
+  };
+}
+
+function toSummary(node: Omit<OrderWithFirstLines, "lineItems">) {
+  return {
+    id: node.id,
+    name: node.name,
+    status: node.status,
+    currency: node.currency,
+    supplierName: node.origin?.supplierName ?? null,
+    createdAt: node.dateCreated,
+    orderedAt: node.orderedAt ?? null,
+  };
+}
+
 /**
  * Every purchase order with all of its lines, in Shopify's default order. Orders with more
  * lines than fit in the list query get their remaining lines from follow-up queries.
+ *
+ * Costs a query per 20 orders. Pages that only need to choose orders use
+ * `listPurchaseOrderSummaries`, then `getPurchaseOrders` for the chosen ones.
  */
 export async function listPurchaseOrders(
   graphql: AdminGraphql,
@@ -159,40 +268,92 @@ export async function listPurchaseOrders(
 
   const orders: PurchaseOrder[] = [];
   for (const node of nodes) {
-    const lineNodes: LineNode[] = [...node.lineItems.nodes];
-    if (node.lineItems.pageInfo.hasNextPage) {
-      const rest = await fetchAll<LineNode>(
-        `Lines of purchase order ${node.name}`,
-        async (after) => {
-          const data = await runQuery<PurchaseOrderLinesQuery>(
-            graphql,
-            PURCHASE_ORDER_LINES,
-            { id: node.id, first: LINES_PER_PAGE, after },
-            options,
-          );
-          return data.inventoryPurchaseOrder?.lineItems;
-        },
-        {
-          after: nextCursor(
-            `Lines of purchase order ${node.name}`,
-            node.lineItems.pageInfo,
-          ),
-        },
-      );
-      lineNodes.push(...rest);
-    }
-    orders.push({
-      id: node.id,
-      name: node.name,
-      status: node.status,
-      currency: node.currency,
-      supplierName: node.origin?.supplierName ?? null,
-      createdAt: node.dateCreated,
-      orderedAt: node.orderedAt ?? null,
-      lines: lineNodes.map(toLine),
-    });
+    orders.push(await withAllLines(graphql, node, options));
   }
   return orders;
+}
+
+/**
+ * The given purchase orders with all of their lines, in the order of `ids`. An ID that is not
+ * a purchase order of the store (deleted since it was listed) is left out. Costs a query per
+ * 20 orders, plus follow-ups for orders with more than 40 lines.
+ */
+export async function getPurchaseOrders(
+  graphql: AdminGraphql,
+  ids: readonly string[],
+  options: RunOptions = {},
+): Promise<PurchaseOrder[]> {
+  const orders: PurchaseOrder[] = [];
+  for (const batch of chunk(ids, ORDERS_PER_PAGE)) {
+    const data = await runQuery<PurchaseOrdersByIdQuery>(
+      graphql,
+      PURCHASE_ORDERS_BY_ID,
+      { ids: batch, lines: LINES_PER_ORDER },
+      options,
+    );
+    if (!Array.isArray(data.nodes)) {
+      throw new ShopifyResponseError("Purchase orders by ID: no nodes");
+    }
+    for (const node of data.nodes) {
+      // A deleted order comes back as null; an ID of another type as an empty object.
+      if (!node || !("lineItems" in node)) continue;
+      orders.push(await withAllLines(graphql, node, options));
+    }
+  }
+  return orders;
+}
+
+/** A purchase order without its lines: enough to choose which orders to look at. */
+export type PurchaseOrderSummary = Omit<PurchaseOrder, "lines">;
+
+const SUMMARIES_PER_PAGE = 250;
+// 5,000 orders, as for the supplier names.
+const SUMMARIES_MAX_PAGES = 20;
+
+const PURCHASE_ORDER_SUMMARIES = `#graphql
+  query PurchaseOrderSummaries($first: Int!, $after: String) {
+    inventoryPurchaseOrders(first: $first, after: $after) {
+      nodes {
+        id
+        name
+        status
+        currency
+        dateCreated
+        orderedAt
+        origin {
+          supplierName
+        }
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+    }
+  }
+`;
+
+/**
+ * Every purchase order without its lines: a query per 250 orders, against one per 20 for
+ * `listPurchaseOrders`. Stops with a ShopifyLimitError past 5,000 orders.
+ */
+export async function listPurchaseOrderSummaries(
+  graphql: AdminGraphql,
+  options: RunOptions = {},
+): Promise<PurchaseOrderSummary[]> {
+  const nodes = await fetchAll(
+    "Purchase order summaries",
+    async (after) => {
+      const data = await runQuery<PurchaseOrderSummariesQuery>(
+        graphql,
+        PURCHASE_ORDER_SUMMARIES,
+        { first: SUMMARIES_PER_PAGE, after },
+        options,
+      );
+      return data.inventoryPurchaseOrders;
+    },
+    { maxPages: SUMMARIES_MAX_PAGES },
+  );
+  return nodes.map(toSummary);
 }
 
 const SUPPLIER_NAMES_PER_PAGE = 250;

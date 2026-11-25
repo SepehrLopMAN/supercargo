@@ -1,5 +1,6 @@
 // Builds the data for the purchase orders page: newest orders first, a page at a time, each
-// with its receiving state. Shipments are only fetched for the orders on the requested page.
+// with its receiving state. The list of orders is read without lines; lines and shipments are
+// only fetched for the orders on the requested page.
 
 import { deriveReceiving } from "./receiving.ts";
 import type { LineReceivingStatus, OrderReceivingStatus } from "./receiving.ts";
@@ -8,7 +9,10 @@ import { itemTitle } from "./item-title.ts";
 import type { LoadProblem, ReportLoadFailure } from "./load-problem.ts";
 import { formatMoney } from "./money.ts";
 import { ShopifyApiError } from "./shopify/client.ts";
-import type { PurchaseOrder } from "./shopify/purchase-orders.ts";
+import type {
+  PurchaseOrder,
+  PurchaseOrderSummary,
+} from "./shopify/purchase-orders.ts";
 import type { Shipment } from "./shopify/shipments.ts";
 
 export const ORDERS_PER_PAGE = 20;
@@ -60,8 +64,13 @@ export type PurchaseOrdersPage =
   | { ok: false; problem: LoadProblem };
 
 export interface PurchaseOrderSources {
-  listOrders: () => Promise<PurchaseOrder[]>;
+  /** Every order, without lines. */
+  listSummaries: () => Promise<PurchaseOrderSummary[]>;
+  /** The given orders with their lines; deleted ones are left out. */
+  getOrders: (ids: string[]) => Promise<PurchaseOrder[]>;
   listShipments: (purchaseOrderId: string) => Promise<Shipment[]>;
+  /** Told the receiving state of the placed orders shown, so the home page can reuse it. */
+  recordRows?: (rows: PurchaseOrderRow[]) => Promise<void>;
   /** Told about a Shopify failure before it becomes `{ ok: false }`. */
   reportFailure?: ReportLoadFailure;
 }
@@ -83,7 +92,11 @@ export function parsePage(value: string | null): number {
   return Math.max(Number(value), 1);
 }
 
-function toRow(order: PurchaseOrder, shipments: Shipment[]): PurchaseOrderRow {
+/** An order and its shipments as one row of the page. */
+export function toRow(
+  order: PurchaseOrder,
+  shipments: Shipment[],
+): PurchaseOrderRow {
   const receiving = deriveReceiving(order, shipments);
   return {
     id: order.id,
@@ -122,7 +135,7 @@ export async function loadPurchaseOrdersPage(
   // What is being read when a failure happens, for the report.
   let reading = "purchase orders";
   try {
-    const all = await sources.listOrders();
+    const all = await sources.listSummaries();
     // ISO timestamps sort correctly as strings.
     const newestFirst = [...all].sort((a, b) =>
       (b.orderedAt ?? b.createdAt).localeCompare(a.orderedAt ?? a.createdAt),
@@ -134,14 +147,24 @@ export async function loadPurchaseOrdersPage(
       page * ORDERS_PER_PAGE,
     );
 
+    reading = "purchase order lines";
+    const byId = new Map(
+      (await sources.getOrders(visible.map((order) => order.id))).map(
+        (order) => [order.id, order],
+      ),
+    );
     const orders: PurchaseOrderRow[] = [];
-    for (const order of visible) {
+    for (const summary of visible) {
+      // Deleted since the list was read: left out.
+      const order = byId.get(summary.id);
+      if (!order) continue;
       // A draft has not been sent to the supplier, so it has nothing to receive.
       reading = `shipments of purchase order ${order.name}`;
       const shipments =
         order.status === "DRAFT" ? [] : await sources.listShipments(order.id);
       orders.push(toRow(order, shipments));
     }
+    await sources.recordRows?.(orders);
     return { ok: true, orders, page, pageCount, totalOrders: all.length };
   } catch (error) {
     if (error instanceof ShopifyApiError) {

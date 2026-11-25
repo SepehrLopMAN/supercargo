@@ -135,6 +135,19 @@ with what the admin shows.
 **Home**, before anything is saved: "Add your suppliers", and A and C under the purchase orders waiting for
 stock. B is a draft and is not listed. Once suppliers are saved, the ones without an email address are listed.
 
+Open orders of any age. The home page checks at most 20 placed purchase orders each time it opens and
+remembers the result, so on a store with more than 20 placed orders:
+
+- The first visit says how many placed purchase orders "have not been checked yet". Each reload lowers that
+  number by up to 20 (fewer once some orders are known to be waiting) until the message disappears. An open
+  order older than the 20 newest, for example C if 20 newer orders were placed after it, appears once its turn
+  comes and stays listed on later visits.
+- Receive the rest of an open order in the admin: it leaves the list within a few visits, at once when its
+  page of the purchase orders list is opened first.
+- Delete a purchase order, or a draft that was listed before: it is never listed.
+
+With 20 or fewer placed orders, everything is checked on the first visit, as before.
+
 **Supplier items page** (a saved supplier, then "Items"). Save "Kestrel Supply" with "Kestrel Supply Inc." as
 another spelling, and "Harbor & Vine" with "Harbor and Vine Ltd", before opening their items.
 

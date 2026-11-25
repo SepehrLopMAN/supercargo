@@ -11,19 +11,26 @@ import type {
   PurchaseOrderLineRow,
   PurchaseOrderRow,
 } from "../lib/purchase-orders-page";
-import { listPurchaseOrders } from "../lib/shopify/purchase-orders";
+import { checksFromRows } from "../lib/open-orders";
+import {
+  getPurchaseOrders,
+  listPurchaseOrderSummaries,
+} from "../lib/shopify/purchase-orders";
 import { listShipmentsForPurchaseOrder } from "../lib/shopify/shipments";
 import { ORDER_STATUS } from "../order-labels";
 import type { Tone } from "../order-labels";
 import { authenticateShop, logLoadFailure } from "../shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { graphql } = await authenticateShop(request);
+  const { data: shopData, graphql } = await authenticateShop(request);
   const page = parsePage(new URL(request.url).searchParams.get("page"));
   return loadPurchaseOrdersPage(
     {
-      listOrders: () => listPurchaseOrders(graphql),
+      listSummaries: () => listPurchaseOrderSummaries(graphql),
+      getOrders: (ids) => getPurchaseOrders(graphql, ids),
       listShipments: (id) => listShipmentsForPurchaseOrder(graphql, id),
+      // The home page reuses what this page found out.
+      recordRows: (rows) => shopData.orderChecks.record(checksFromRows(rows)),
       reportFailure: logLoadFailure,
     },
     page,

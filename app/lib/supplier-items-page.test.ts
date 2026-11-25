@@ -134,6 +134,8 @@ function sources(
     listVendors: async () => given.vendors ?? [],
     getShopName: async () => given.shopName ?? null,
     listOrders: async () => given.orders ?? [],
+    getOrders: async (ids) =>
+      (given.orders ?? []).filter((order) => ids.includes(order.id)),
     listVariantsByVendor: async (vendors) => {
       searched.push(vendors);
       return given.variants ?? [];
@@ -241,6 +243,49 @@ describe("loadSupplierItemsPage", () => {
     ]);
     assert.equal(page.totalItems, 2);
     assert.equal(page.savedItems, 0);
+  });
+
+  test("reads the lines of the supplier's own purchase orders only", async () => {
+    const asked: string[][] = [];
+    const orders = [
+      order(1, "Acme Trading", [line(1, "Mug")]),
+      order(2, "Borealis", [line(2, "Teapot")]),
+      order(3, null, [line(3, "Cup")]),
+    ];
+    const page = await loadSupplierItemsPage(
+      sources(
+        { orders },
+        {
+          getOrders: async (ids) => {
+            asked.push(ids);
+            return orders.filter((entry) => ids.includes(entry.id));
+          },
+        },
+      ),
+      "s1",
+      1,
+    );
+    assert.ok(page);
+    assert.deepEqual(asked, [["gid://shopify/InventoryPurchaseOrder/1"]]);
+    assert.deepEqual(
+      page.rows.map((row) => row.name),
+      ["Mug"],
+    );
+
+    // A failure there is shown like any other Shopify failure.
+    const failed = await loadSupplierItemsPage(
+      sources(
+        { orders },
+        {
+          getOrders: async () => {
+            throw new ShopifyLimitError("too many");
+          },
+        },
+      ),
+      "s1",
+      1,
+    );
+    assert.equal(failed?.shopifyProblem, "limit");
   });
 
   test("lists the lines of the supplier's purchase orders, with the newest supplier SKU", async () => {

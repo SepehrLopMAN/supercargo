@@ -52,6 +52,7 @@ model Shop {
   supplierAliases SupplierAlias[]
   supplierItems   SupplierItem[]
   auditEntries    AuditEntry[]
+  orderChecks     PurchaseOrderCheck[]
 }
 
 model Supplier {
@@ -110,6 +111,34 @@ model SupplierItem {
   // tightening it later would not be.
   @@unique([shopId, inventoryItemId])
   @@index([supplierId, shopId])
+}
+
+// The receiving state of a purchase order the last time the app worked it out from Shopify.
+// Working it out costs several queries per order, so pages that look for open orders check a
+// few orders per load and remember the result here, instead of checking every order each time.
+// Derived from Shopify, never entered by a merchant, so it has no audit entries: a row can be
+// replaced or deleted at any time and is checked again later.
+model PurchaseOrderCheck {
+  id              String   @id @default(cuid())
+  shopId          String
+  // Shopify global ID, e.g. gid://shopify/InventoryPurchaseOrder/12
+  purchaseOrderId String
+  // "waiting": placed and still has stock to come; "settled": nothing left to follow.
+  state           String
+  // Shown on the home page from the last check, without asking Shopify again.
+  name            String
+  supplierName    String?
+  // YYYY-MM-DD, the day the order was placed.
+  date            String
+  ordered         Int
+  accepted        Int
+  rejected        Int
+  inTransit       Int
+  checkedAt       DateTime
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@unique([shopId, purchaseOrderId])
 }
 
 // Append-only record of every write and approval. There is no update or delete path in the
