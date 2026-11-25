@@ -2,6 +2,19 @@
 
 Each item becomes one issue and one PR. Order matters: later milestones build on the shared core.
 
+## Product principles
+These apply to every milestone. A change that breaks one needs a decision record in `docs/decisions/`.
+1. **One job, done completely.** The invoice check (M2) comes first and must be finished end to end before the
+   app grows sideways. New features wait until the existing ones are complete and tested on a development store.
+2. **Work alongside the merchant's spreadsheet, not instead of it.** Every list the app shows (purchase orders,
+   suppliers, invoice check results, reorder suggestions) can be downloaded as CSV. Nothing requires the merchant to
+   move their whole process into the app.
+3. **No silent side effects.** The app never changes Shopify data without an explicit approval on a screen that
+   shows exactly what will change. Every change is written to the audit log. Scopes stay minimal.
+4. **Show the working.** Every flag and suggestion states the numbers it came from (for example "invoiced 12,
+   ordered 10" or "sold 14 in 30 days, 6 on order"), and the merchant can override it.
+5. **No lock-in.** A merchant can export all of their data at any time; uninstalling removes it.
+
 ## M0 · Foundations
 - Template, CI (typecheck, lint, tests, build, audit), Dependabot, protected `main`, security policy.
 
@@ -24,10 +37,9 @@ Each item becomes one issue and one PR. Order matters: later milestones build on
 ## M3 · Reorder
 1. Suggestion logic with open, unshipped PO quantities counted as on order (tests for partial and full receipt).
 2. Reorder page grouped by supplier, editable quantities, CSV export for Shopify's PO import.
-
-## M4 · Supplier dispatch
-1. Token service (random token, hash only, expiry), public confirmation page, states.
-2. PO email (needs an email provider: decision pending).
+3. CSV download on every list page (purchase orders, suppliers, invoice check results), per principle 2.
 
 ## Later
-Postgres and hosting, billing, App Store listing requirements. These need decisions outside the code.
+- Supplier dispatch (was M4): one-time confirmation link for a purchase order, and sending the order from the
+  merchant's own email. Deferred per principle 1; it is picked up only if merchants ask for it.
+- Postgres and hosting, billing, App Store listing requirements. These need decisions outside the code.
