@@ -265,6 +265,11 @@ guesses a number, and never decides whether the invoice is right. `toInvoiceInpu
   - The merchant can pick other columns for a CSV or XLSX file (`options.columns`); the detected header texts
     are returned for that.
 - **`fakeInvoiceReader`** returns a fixed result, for tests and for building the review screen.
+- **Accuracy harness** (`app/lib/invoice-accuracy/`, `npm run invoice:accuracy`): synthetic invoices with known
+  answers, generated in code in each format and layout; scores any `InvoiceReader` per field and per line
+  (found, correct, wrong, missing), with time and cost per invoice. A test keeps the local reader at or above
+  the committed baseline (`docs/testing/invoice-accuracy-baseline.json`, report in `invoice-accuracy.md`).
+  Pictures are drawn in Liberation Sans from pdfjs-dist so OCR sees the same pixels on every machine.
 - Anything not read lands as null (`method: "none"` with a warning for unreadable files), so manual entry is
   always the fallback. An AI reader can be added later as another implementation of the same interface.
 

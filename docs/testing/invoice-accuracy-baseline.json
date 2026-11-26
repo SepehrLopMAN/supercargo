@@ -1,0 +1,110 @@
+{
+  "reader": "local",
+  "fixtures": {
+    "csv-comma": {
+      "correctFields": 22,
+      "expectedFields": 22,
+      "wrongFields": 0,
+      "correctLines": 3,
+      "expectedLines": 3
+    },
+    "csv-semicolon-decimal-comma": {
+      "correctFields": 27,
+      "expectedFields": 27,
+      "wrongFields": 0,
+      "correctLines": 4,
+      "expectedLines": 4
+    },
+    "xlsx-numbers": {
+      "correctFields": 31,
+      "expectedFields": 31,
+      "wrongFields": 0,
+      "correctLines": 5,
+      "expectedLines": 5
+    },
+    "xlsx-inline-text": {
+      "correctFields": 37,
+      "expectedFields": 37,
+      "wrongFields": 0,
+      "correctLines": 6,
+      "expectedLines": 6
+    },
+    "pdf-sku-first": {
+      "correctFields": 22,
+      "expectedFields": 22,
+      "wrongFields": 0,
+      "correctLines": 3,
+      "expectedLines": 3
+    },
+    "pdf-description-first": {
+      "correctFields": 31,
+      "expectedFields": 31,
+      "wrongFields": 0,
+      "correctLines": 5,
+      "expectedLines": 5
+    },
+    "pdf-no-sku-thousands": {
+      "correctFields": 31,
+      "expectedFields": 31,
+      "wrongFields": 0,
+      "correctLines": 6,
+      "expectedLines": 6
+    },
+    "pdf-decimal-comma": {
+      "correctFields": 27,
+      "expectedFields": 27,
+      "wrongFields": 0,
+      "correctLines": 4,
+      "expectedLines": 4
+    },
+    "png-photo": {
+      "correctFields": 31,
+      "expectedFields": 31,
+      "wrongFields": 0,
+      "correctLines": 5,
+      "expectedLines": 5
+    },
+    "jpeg-photo": {
+      "correctFields": 22,
+      "expectedFields": 22,
+      "wrongFields": 0,
+      "correctLines": 3,
+      "expectedLines": 3
+    },
+    "pdf-scan": {
+      "correctFields": 31,
+      "expectedFields": 31,
+      "wrongFields": 0,
+      "correctLines": 6,
+      "expectedLines": 6
+    },
+    "pdf-symbols-us-date": {
+      "correctFields": 28,
+      "expectedFields": 31,
+      "wrongFields": 0,
+      "correctLines": 5,
+      "expectedLines": 5
+    },
+    "png-low-resolution": {
+      "correctFields": 11,
+      "expectedFields": 27,
+      "wrongFields": 7,
+      "correctLines": 0,
+      "expectedLines": 4
+    },
+    "jpeg-low-quality": {
+      "correctFields": 37,
+      "expectedFields": 37,
+      "wrongFields": 0,
+      "correctLines": 6,
+      "expectedLines": 6
+    },
+    "pdf-scan-tilted": {
+      "correctFields": 3,
+      "expectedFields": 31,
+      "wrongFields": 0,
+      "correctLines": 0,
+      "expectedLines": 5
+    }
+  }
+}

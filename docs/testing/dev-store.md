@@ -19,6 +19,12 @@ written into this guide; where an old issue and this guide disagree, the guide i
 - The invoice reader (`app/lib/invoice-reader/`) reads the same synthetic invoice from CSV (comma and
   semicolon with decimal commas), XLSX, a PDF with a text layer, a scanned PDF, PNG and JPEG, with every
   network call blocked during the tests. It has no page yet; the review screen (#57) will show its output.
+- Reader accuracy: `npm run invoice:accuracy` reads 15 synthetic invoices (CSV, XLSX, text PDFs in several
+  layouts, photos, scans, plus low-resolution, heavily compressed and crooked images) and reports per field and
+  per line how many values were found, correct, wrong or missing, the time per invoice and the cost (0 for the
+  local reader). `npm test` fails if any invoice reads worse than `docs/testing/invoice-accuracy-baseline.json`.
+  Expected today: every clean file fully correct; the low-resolution image and the crooked scan mostly missed;
+  the day/month-ambiguous date left empty. Results in `docs/testing/invoice-accuracy.md`.
 
 Everything behind sign-in is only checked on a store.
 
