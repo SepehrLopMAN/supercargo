@@ -6,12 +6,17 @@
 // does not exist. Every write also stores an AuditEntry in the same transaction.
 
 import type {
+  Invoice,
   Prisma,
   PrismaClient,
   Shop,
   Supplier,
   SupplierItem,
 } from "@prisma/client";
+import { newStorageKey } from "./storage-key.ts";
+import type { FileStorage } from "./file-storage.ts";
+import { checkInvoiceFile, isInvoiceFileType } from "./invoice-file.ts";
+import type { InvoiceFileType } from "./invoice-file.ts";
 
 /** The row does not exist in this shop (or belongs to another shop: callers can't tell which). */
 export class NotFoundError extends Error {
@@ -52,6 +57,19 @@ const SHOP_DOMAIN = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
 const MAX_DOMAIN_LENGTH = 255;
 const INVENTORY_ITEM_GID = /^gid:\/\/shopify\/InventoryItem\/\d+$/;
 const PURCHASE_ORDER_GID = /^gid:\/\/shopify\/InventoryPurchaseOrder\/\d+$/;
+const INVOICES_LISTED = 200;
+
+export const INVOICE_STATUSES = [
+  "uploaded",
+  "read",
+  "reviewed",
+  "approved",
+] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+
+/** An invoice's file is deleted this many days after the invoice is approved. */
+export const INVOICE_FILE_RETENTION_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** Order checks written in one call: one page of checks, with room to spare. */
 const MAX_ORDER_CHECKS_PER_WRITE = 100;
@@ -149,15 +167,24 @@ export interface DeletedShopData {
 }
 
 /**
- * Deletes everything stored for a store: its Shop row, every row that belongs to it (the
- * tables cascade from Shop) and its Shopify sessions. Used on uninstall and on Shopify's
- * `shop/redact` request. Safe to repeat.
+ * Deletes everything stored for a store: its uploaded files, its Shop row, every row that
+ * belongs to it (the tables cascade from Shop) and its Shopify sessions. Used on uninstall and
+ * on Shopify's `shop/redact` request. Safe to repeat.
+ *
+ * The files go first: if that fails, the rows are still there and the next delivery of the
+ * webhook tries again. Deleting the rows first could leave files that nothing points at.
  */
 export async function deleteShopData(
   db: PrismaClient,
+  files: FileStorage,
   domain: string,
 ): Promise<DeletedShopData> {
   const normalized = normalizeShopDomain(domain);
+  const shop = await db.shop.findUnique({
+    where: { domain: normalized },
+    select: { id: true },
+  });
+  if (shop) await files.deleteShop(shop.id);
   const [shops, sessions] = await db.$transaction([
     db.shop.deleteMany({ where: { domain: normalized } }),
     db.session.deleteMany({ where: { shop: normalized } }),
@@ -209,6 +236,26 @@ export interface SupplierItemInput {
   keepSupplier?: boolean;
 }
 
+export interface InvoiceUpload {
+  /** Shopify global ID: gid://shopify/InventoryPurchaseOrder/<number> */
+  purchaseOrderId: string;
+  /** The order's name, e.g. "#PO12", kept for the list. */
+  purchaseOrderName: string;
+  fileName: string;
+  bytes: Uint8Array;
+}
+
+export interface InvoiceFile {
+  bytes: Uint8Array;
+  fileName: string;
+  fileType: InvoiceFileType;
+}
+
+export interface ShopDataOptions {
+  /** Where invoice files are kept. Needed only by the invoice functions that touch files. */
+  files?: FileStorage;
+}
+
 export interface AuditInput {
   /** "<entity>.<verb>", e.g. "invoice.approve". */
   action: string;
@@ -241,6 +288,26 @@ function supplierItemSnapshot(item: SupplierItem): Prisma.InputJsonObject {
     packSize: item.packSize,
     leadTimeOverrideDays: item.leadTimeOverrideDays,
   };
+}
+
+function invoiceSnapshot(invoice: Invoice): Prisma.InputJsonObject {
+  return {
+    purchaseOrderId: invoice.purchaseOrderId,
+    purchaseOrderName: invoice.purchaseOrderName,
+    status: invoice.status,
+    fileName: invoice.fileName,
+    fileType: invoice.fileType,
+    fileSize: invoice.fileSize,
+  };
+}
+
+function isInvoiceStatus(value: string): value is InvoiceStatus {
+  return (INVOICE_STATUSES as readonly string[]).includes(value);
+}
+
+/** The moment before which an approval is old enough for its file to be deleted. */
+export function invoiceFileCutoff(now: Date): Date {
+  return new Date(now.getTime() - INVOICE_FILE_RETENTION_DAYS * DAY_MS);
 }
 
 export const ORDER_CHECK_STATES = ["waiting", "settled"] as const;
@@ -289,7 +356,12 @@ export type ShopData = ReturnType<typeof shopData>;
 function byName<T extends { name: string }>(rows: T[]): T[] {
   return rows.sort((a, b) => a.name.localeCompare(b.name));
 }
-export function shopData(db: PrismaClient, scope: ShopScope) {
+
+export function shopData(
+  db: PrismaClient,
+  scope: ShopScope,
+  options: ShopDataOptions = {},
+) {
   const { shopId, actor } = scope;
   if (!shopId)
     throw new ValidationError("shopId", "A shop is required for data access");
@@ -740,6 +812,209 @@ export function shopData(db: PrismaClient, scope: ShopScope) {
     },
   };
 
+  function fileStorage(): FileStorage {
+    if (!options.files) throw new Error("No file storage was configured");
+    return options.files;
+  }
+
+  async function requireInvoice(
+    tx: Prisma.TransactionClient,
+    id: string,
+  ): Promise<Invoice> {
+    const invoice = await tx.invoice.findFirst({ where: { id, shopId } });
+    if (!invoice) throw new NotFoundError("Invoice");
+    return invoice;
+  }
+
+  const invoices = {
+    /** Newest first, at most INVOICES_LISTED. */
+    list() {
+      return db.invoice.findMany({
+        where: { shopId },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: INVOICES_LISTED,
+      });
+    },
+
+    get(id: string) {
+      return db.invoice.findFirst({
+        where: { id, shopId },
+        include: { lines: { orderBy: { position: "asc" } } },
+      });
+    },
+
+    /**
+     * Checks the file (type from its bytes, size), stores it and records the invoice with
+     * status "uploaded". If the row can't be written, the stored file is removed again.
+     */
+    async upload(input: InvoiceUpload): Promise<Invoice> {
+      if (!PURCHASE_ORDER_GID.test(input.purchaseOrderId)) {
+        throw new ValidationError("purchaseOrderId", "Choose a purchase order");
+      }
+      const purchaseOrderName = cleanName(
+        input.purchaseOrderName,
+        "purchaseOrderId",
+      );
+      const check = checkInvoiceFile(input.fileName, input.bytes);
+      if (!check.ok) throw new ValidationError("file", check.error);
+      const files = fileStorage();
+      const storageKey = newStorageKey(shopId);
+      await files.put(storageKey, input.bytes);
+      try {
+        return await write("The invoice could not be saved", async (tx) => {
+          const invoice = await tx.invoice.create({
+            data: {
+              shopId,
+              purchaseOrderId: input.purchaseOrderId,
+              purchaseOrderName,
+              fileName: check.fileName,
+              fileType: check.type,
+              fileSize: check.size,
+              storageKey,
+            },
+          });
+          await writeAudit(tx, {
+            action: "invoice.upload",
+            entityType: "Invoice",
+            entityId: invoice.id,
+            after: invoiceSnapshot(invoice),
+          });
+          return invoice;
+        });
+      } catch (error) {
+        await files.delete(storageKey).catch(() => false);
+        throw error;
+      }
+    },
+
+    /**
+     * The invoice's file, for reading it into lines. Every call is audited. Throws
+     * NotFoundError when the invoice is not in this shop or its file was deleted.
+     */
+    async readFile(id: string): Promise<InvoiceFile> {
+      const invoice = await requireInvoice(db, id);
+      if (invoice.storageKey === null) throw new NotFoundError("Invoice file");
+      const bytes = await fileStorage().get(invoice.storageKey);
+      if (bytes === null) throw new NotFoundError("Invoice file");
+      await writeAudit(db, {
+        action: "invoice.file.read",
+        entityType: "Invoice",
+        entityId: invoice.id,
+      });
+      if (!isInvoiceFileType(invoice.fileType)) {
+        throw new Error(`Invoice ${invoice.id} has an unknown file type`);
+      }
+      return { bytes, fileName: invoice.fileName, fileType: invoice.fileType };
+    },
+
+    /**
+     * Moves the invoice to another status. Approval stamps `approvedAt`, which starts the
+     * file's retention period; leaving "approved" clears it.
+     */
+    async setStatus(
+      id: string,
+      status: string,
+      now: Date = new Date(),
+    ): Promise<Invoice> {
+      if (!isInvoiceStatus(status)) {
+        throw new ValidationError("status", "Unknown invoice status");
+      }
+      return write("The invoice could not be updated", async (tx) => {
+        const before = await requireInvoice(tx, id);
+        if (before.status === status) return before;
+        const invoice = await tx.invoice.update({
+          where: { id, shopId },
+          data: { status, approvedAt: status === "approved" ? now : null },
+        });
+        await writeAudit(tx, {
+          action: "invoice.status",
+          entityType: "Invoice",
+          entityId: id,
+          before: { status: before.status },
+          after: { status: invoice.status },
+        });
+        return invoice;
+      });
+    },
+
+    /**
+     * Deletes an invoice that was not approved yet (a wrong upload), its lines and its file.
+     * An approved invoice is the record of a cost change and stays. The file goes first, so a
+     * failure never leaves a file that no row points at.
+     */
+    async remove(id: string): Promise<void> {
+      const invoice = await requireInvoice(db, id);
+      if (invoice.status === "approved") {
+        throw new ValidationError(
+          "invoice",
+          "An approved invoice can't be deleted",
+        );
+      }
+      if (invoice.storageKey !== null) {
+        await fileStorage().delete(invoice.storageKey);
+      }
+      await write("The invoice could not be deleted", async (tx) => {
+        const current = await requireInvoice(tx, id);
+        if (current.status === "approved") {
+          throw new ValidationError(
+            "invoice",
+            "An approved invoice can't be deleted",
+          );
+        }
+        await tx.invoice.delete({ where: { id, shopId } });
+        await writeAudit(tx, {
+          action: "invoice.delete",
+          entityType: "Invoice",
+          entityId: id,
+          before: invoiceSnapshot(current),
+        });
+      });
+    },
+
+    /**
+     * Deletes the files of invoices approved more than INVOICE_FILE_RETENTION_DAYS ago. The
+     * rows and their lines stay. Returns how many files were deleted.
+     */
+    async deleteExpiredFiles(now: Date = new Date()): Promise<number> {
+      const files = fileStorage();
+      const expired = await db.invoice.findMany({
+        where: {
+          shopId,
+          status: "approved",
+          approvedAt: { lte: invoiceFileCutoff(now) },
+          storageKey: { not: null },
+        },
+        orderBy: { approvedAt: "asc" },
+      });
+      let deleted = 0;
+      for (const invoice of expired) {
+        if (invoice.storageKey === null) continue;
+        await files.delete(invoice.storageKey);
+        const recorded = await write(
+          "The invoice file could not be deleted",
+          async (tx) => {
+            // The hourly sweep and a page load can both get here; only one records it.
+            const { count } = await tx.invoice.updateMany({
+              where: { id: invoice.id, shopId, storageKey: invoice.storageKey },
+              data: { storageKey: null, fileDeletedAt: now },
+            });
+            if (count === 0) return false;
+            await writeAudit(tx, {
+              action: "invoice.file.delete",
+              entityType: "Invoice",
+              entityId: invoice.id,
+              before: { fileName: invoice.fileName },
+              after: { reason: "retention" },
+            });
+            return true;
+          },
+        );
+        if (recorded) deleted += 1;
+      }
+      return deleted;
+    },
+  };
+
   // Receiving states worked out from Shopify (see PurchaseOrderCheck in the schema). Derived
   // data, so these writes have no audit entries.
   const orderChecks = {
@@ -835,5 +1110,35 @@ export function shopData(db: PrismaClient, scope: ShopScope) {
     },
   };
 
-  return { shopId, actor, suppliers, supplierItems, orderChecks, audit };
+  return { shopId, actor, suppliers, supplierItems, invoices, orderChecks, audit };
+}
+
+/**
+ * Runs the file retention rule for every shop: finds the shops that have an invoice file past
+ * its retention period, then deletes those files through each shop's own data access, as
+ * the "system" actor. Returns how many files were deleted.
+ */
+export async function purgeExpiredInvoiceFiles(
+  db: PrismaClient,
+  files: FileStorage,
+  now: Date = new Date(),
+): Promise<number> {
+  const shops = await db.invoice.findMany({
+    where: {
+      status: "approved",
+      approvedAt: { lte: invoiceFileCutoff(now) },
+      storageKey: { not: null },
+    },
+    distinct: ["shopId"],
+    select: { shopId: true },
+  });
+  let deleted = 0;
+  for (const { shopId } of shops) {
+    deleted += await shopData(
+      db,
+      { shopId, actor: "system" },
+      { files },
+    ).invoices.deleteExpiredFiles(now);
+  }
+  return deleted;
 }

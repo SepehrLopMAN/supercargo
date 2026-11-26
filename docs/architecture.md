@@ -22,8 +22,8 @@ Ours (every table has `shopId`):
 | Supplier | name, email, leadTimeDays | Shopify has no supplier emails |
 | SupplierAlias | supplierId, name | Other spellings of a supplier's name (vendor field, PO supplier name), stored normalised; one spelling maps to one supplier per shop |
 | SupplierItem | supplierId, inventoryItemId, supplierSku, packSize, leadTimeOverrideDays | One supplier per inventory item for now |
-| Invoice | invoiceNo, status, poId, model, costUsd | `model`/`costUsd` record which model read it and what it cost |
-| InvoiceLine | qtyInvoiced, unitPrice, confidence, flag, poLineId | `flag`: none, qty, price, unmatched, low_confidence; set by code only |
+| Invoice | purchaseOrderId, purchaseOrderName, status, invoiceNo, invoiceDate, currency, subtotal/tax/shipping/total, fileName, fileType, fileSize, storageKey, approvedAt, fileDeletedAt | `status`: uploaded, read, reviewed, approved. The file is in file storage under `storageKey`; null once deleted |
+| InvoiceLine | invoiceId, position, description, supplierSku, quantity, unitPrice, lineTotal, confidence, flag, poLineId | Amounts as decimal strings; `flag` is set by code only. Composite key `(invoiceId, shopId)` |
 | Dispatch | poId, status, eta, tokenHash, supplierNote, expiresAt | Only the token's hash is stored |
 | ReorderRun / ReorderLine | coverDays; dailySales, onHand, incoming, suggestedQty, finalQty | The merchant's edit is kept next to the suggestion |
 | PurchaseOrderCheck | purchaseOrderId, state, name, supplierName, date, totals, checkedAt | The receiving state of a placed purchase order as last worked out from Shopify (`waiting` or `settled`). Derived data: replaced or deleted freely, no audit entries |
@@ -55,6 +55,7 @@ line items (acceptedQuantity, rejectedQuantity, unreceivedQuantity), orders (qua
 | `/app/suppliers` | Saved suppliers (email, lead time, a flag when the email is missing), supplier names found in Shopify that are not saved yet, and a form to add one | `app/lib/supplier-names.ts` (pure grouping and matching of names), `app/lib/suppliers-page.ts` (loading, form parsing, create and update) |
 | `/app/suppliers/:id` | Edit one supplier's name, email and lead time | `app/lib/suppliers-page.ts` |
 | `/app/suppliers/:id/items` | The items bought from one supplier: pack size, supplier SKU and a lead time of its own per item | `app/lib/supplier-items-page.ts` |
+| `/app/invoices` | Upload a supplier invoice against a purchase order; the uploaded invoices with their status | `app/lib/invoice-file.ts` (type and size checks), `app/lib/invoices-page.ts` (form handling, list rows), `app/lib/upload.ts` (body size limit) |
 
 **Home.** The home page reads the saved suppliers and looks for open purchase orders side by side. An order
 is open when it is placed and a line that can be matched to shipments still has units to come; rejected units
@@ -151,6 +152,33 @@ defaults but not removed. Edits on one page of rows are lost when moving to anot
 "Saved N items" count is taken before each write, so two saves of the same form at the same moment can both
 count a row that only one of them wrote.
 
+**Invoices.** The upload form takes a purchase order (from Shopify's list, checked again on submit, and its
+name kept with the invoice) and one file. The request body is read with a cap of 10 MB plus 64 KB, so an
+oversized upload is cut off instead of buffered. The file's type is read from its bytes (`sniffFileType`):
+`%PDF-`, the PNG and JPEG signatures, a ZIP archive holding `xl/workbook.xml` for XLSX, and for CSV text
+without control characters (any 8-bit encoding; UTF-16 is refused). The name's extension must agree with the
+bytes. The file name is stored cleaned (no folders, control or direction characters, at most 200 characters).
+An invoice that is not approved can be deleted with its file; an approved one stays as the record of the cost
+change.
+
+**File storage and retention.** `app/lib/file-storage.ts` defines `FileStorage` (`put`, `get`, `delete`,
+`deleteShop`). The app uses `localDiskStorage` on the folder in `INVOICE_STORAGE_DIR`, by default
+`uploads/invoices` in the working directory (ignored by git). Keys are `<shopId>/<random UUID>`, made by the
+app and checked so that no key can name a path outside the folder (`app/lib/storage-key.ts`, kept free of
+Node modules because `shop-data.ts` uses it and route modules import `shop-data.ts`); files are written under a temporary name
+and renamed, readable by the server's user only. A hosted store can implement the same interface.
+An invoice's file is deleted `INVOICE_FILE_RETENTION_DAYS` (30) days after approval; the row and its lines
+stay, with `fileDeletedAt` set. The rule runs for the shop on each load of the invoices page, and for all
+shops once on the first authenticated request after the server starts and then hourly
+(`app/invoice-files.server.ts`). Every upload, file read and deletion writes an audit entry
+(`invoice.upload`, `invoice.file.read`, `invoice.delete`, `invoice.file.delete`).
+
+Known limits: the list shows the newest 200 invoices. Files are kept on the server's own disk, so a host
+with an ephemeral disk loses them on a restart and needs a persistent volume or another `FileStorage`. Retention
+runs only while the server runs; a file is deleted at the first sweep after its 30 days, not at the exact
+moment. A file that was stored when its row could not be written is removed again, but a crash between the
+two can leave a file without a row.
+
 **Forms.** Form fields are parsed and validated on the server (`readForm` plus the checks in
 `app/lib/shop-data.ts`); a rejected form is returned with the typed values and one message per field, and
 nothing is written. A supplier id from another shop gives the same 404 as an unknown id.
@@ -161,7 +189,7 @@ Routes verify the HMAC with `authenticate.webhook` (an invalid signature gets a 
 
 | Topic | Effect |
 |---|---|
-| `app/uninstalled` | Deletes the store's sessions, its `Shop` row and, by cascade, every row it owns. A store that reinstalls starts empty. |
+| `app/uninstalled` | Deletes the store's uploaded files, then its sessions, its `Shop` row and, by cascade, every row it owns. A store that reinstalls starts empty. If the files can't be deleted the rows are kept, so Shopify's retry finishes the job. |
 | `shop/redact` | The same deletion. Normally finds nothing left, because the uninstall already ran. |
 | `customers/data_request`, `customers/redact` | Nothing to return or erase: the app stores no customer or order data. A table that ever holds customer data must be handled here. |
 
@@ -245,7 +273,8 @@ guesses a number, and never decides whether the invoice is right. `toInvoiceInpu
 fields and lines (values it can't read stay empty) → the merchant checks and completes them → read PO lines
 and received quantities → `match()` pairs lines and sets flags (plain code) → merchant resolves each flag →
 approve → unit cost written to Shopify → audit entry.
-States: Uploaded → Reading → Matched | Needs review → Approved; Reading → Failed → retry. Nothing changes in
+States stored on the invoice: uploaded → read → reviewed → approved. Approval starts the file's 30-day
+retention period (the file is deleted, the lines are kept). Nothing changes in
 Shopify without approval, even on a perfect match.
 
 **Supplier dispatch.** Merchant sends a PO → server reads it, creates a random token (hash stored, 30-day

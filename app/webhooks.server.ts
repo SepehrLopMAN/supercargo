@@ -1,4 +1,5 @@
 import db from "./db.server";
+import { invoiceFiles } from "./invoice-files.server";
 import {
   handleShopWebhook,
   parseTriggeredAt,
@@ -18,7 +19,12 @@ export async function shopWebhookAction(request: Request): Promise<Response> {
     request.headers.get("X-Shopify-Triggered-At"),
   );
   const { topic, shop, webhookId } = await authenticate.webhook(request);
-  const outcome = await handleShopWebhook(db, topic, shop, { triggeredAt });
+  const outcome = await handleShopWebhook(
+    { db, files: invoiceFiles },
+    topic,
+    shop,
+    { triggeredAt },
+  );
   console.log(webhookLogLine(topic, shop, webhookId, outcome));
   return new Response();
 }

@@ -28,7 +28,8 @@ These apply to every milestone. A change that breaks one needs a decision record
 
 ## M2 · Invoice check
 1. `match()` engine: pairs invoice lines to PO lines, sets flags, checks totals. Pure function, heavily tested.
-2. Upload: type and size limits, storage abstraction, retention rules.
+2. Upload: type and size limits, storage abstraction (local disk by default), retention rules (file deleted
+   30 days after approval, lines kept).
 3. Extraction behind an interface: a fake for tests and development, and a local reader by default (CSV/XLSX, PDF
    text layer, open-source OCR for scans, manual entry as the fallback). An AI reader is an optional later
    implementation, never required (decision 0003).

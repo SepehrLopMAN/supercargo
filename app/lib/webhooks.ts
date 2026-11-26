@@ -5,7 +5,14 @@
 // retries webhooks and may deliver one more than once.
 
 import type { PrismaClient } from "@prisma/client";
+import type { FileStorage } from "./file-storage.ts";
 import { deleteShopData, shopInstalledAt } from "./shop-data.ts";
+
+/** Where the app keeps a store's data: its database rows and its uploaded files. */
+export interface ShopStores {
+  db: PrismaClient;
+  files: FileStorage;
+}
 
 export type WebhookOutcome =
   /** Uninstall or shop/redact: everything stored for the store was deleted. */
@@ -34,17 +41,19 @@ export function normalizeTopic(topic: string): string {
 /**
  * Applies a webhook to the store's data.
  *
- * - `app/uninstalled`, `shop/redact`: delete the Shop row, every row that belongs to it, and
- *   the store's sessions. Shopify sends `shop/redact` 48 hours after an uninstall; by then the
- *   uninstall webhook has normally done the work, and this finds nothing left. An uninstall
+ * - `app/uninstalled`, `shop/redact`: delete the store's uploaded files (invoices), the Shop
+ *   row, every row that belongs to it, and the store's sessions. Shopify sends `shop/redact`
+ *   48 hours after an uninstall; by then the uninstall webhook has normally done the work, and
+ *   this finds nothing left. An uninstall
  *   webhook older than the store's current install is ignored; `shop/redact` is an erasure
  *   request and is always carried out.
  * - `customers/data_request`, `customers/redact`: nothing to return or erase. The app's tables
- *   hold suppliers, item links and an audit log of staff actions, and no customer or order data.
+ *   hold suppliers, item links, supplier invoices and an audit log of staff actions, and no
+ *   customer or order data.
  *   If a table with customer data is ever added, this is where it must be handled.
  */
 export async function handleShopWebhook(
-  db: PrismaClient,
+  stores: ShopStores,
   topic: string,
   shop: string,
   options: WebhookOptions = {},
@@ -54,13 +63,13 @@ export async function handleShopWebhook(
       // Webhooks can be delayed or retried for hours. If the store has reinstalled since this
       // uninstall was triggered, deleting now would wipe the new install's sessions and data.
       const triggeredAt = options.triggeredAt;
-      if (triggeredAt && (await installedAfter(db, shop, triggeredAt))) {
+      if (triggeredAt && (await installedAfter(stores.db, shop, triggeredAt))) {
         return { action: "stale_uninstall_ignored" };
       }
-      return deleteAll(db, shop);
+      return deleteAll(stores, shop);
     }
     case "SHOP_REDACT":
-      return deleteAll(db, shop);
+      return deleteAll(stores, shop);
     case "CUSTOMERS_DATA_REQUEST":
     case "CUSTOMERS_REDACT":
       return { action: "no_customer_data" };
@@ -82,10 +91,10 @@ export function parseTriggeredAt(header: string | null): Date | null {
 }
 
 async function deleteAll(
-  db: PrismaClient,
+  stores: ShopStores,
   shop: string,
 ): Promise<WebhookOutcome> {
-  const deleted = await deleteShopData(db, shop);
+  const deleted = await deleteShopData(stores.db, stores.files, shop);
   if (!deleted.shopDeleted && deleted.sessionsDeleted === 0) {
     return { action: "nothing_to_delete" };
   }

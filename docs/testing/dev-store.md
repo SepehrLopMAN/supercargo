@@ -171,6 +171,40 @@ another spelling, and "Harbor & Vine" with "Harbor and Vine Ltd", before opening
   change shows "Nothing had changed." A pack size of 0 or a lead time over 3650 days is refused, and the typed values
   stay in the form.
 
+## Invoices
+Make three small files by hand; their contents are made up and only their type matters.
+
+| File | How to make it |
+|---|---|
+| `test-invoice.csv` | A text file with `Description,Qty,Unit price` and a line `Glass Jar 250 ml,12,1.20` |
+| `test-invoice.pdf` | Print the CSV (or any page) to PDF |
+| `renamed.pdf` | A copy of a PNG screenshot, renamed to end in `.pdf` |
+
+Open **Invoices** in the app's navigation.
+
+| Do | Expected |
+|---|---|
+| Open the page | "Upload a supplier invoice" with a purchase order list (newest first, e.g. `#PO3 · Harbor & Vine · <date>`, a draft marked "(draft)") and a file field; "No invoices uploaded yet." |
+| Upload `test-invoice.pdf` for C | The page reloads; the list shows the file, "PDF, <size>", C's name, an "Uploaded" badge and today's date. The file field is empty again |
+| Upload `test-invoice.csv` for A | Listed as "CSV" in the same way |
+| Upload `renamed.pdf` | Refused: "The file's contents don't match its name. …". Nothing is added to the list |
+| Upload a `.docx` or `.txt` file | Refused: "Upload a PDF, CSV, XLSX, PNG or JPEG file." |
+| Upload a file over 10 MB (any PDF, or a large photo saved as JPEG) | Refused: "The file is larger than 10 MB." |
+| Press **Upload** with nothing chosen | Either the form marks the missing fields before sending, or the page answers "Choose a purchase order" and "Choose a file to upload". Nothing is added |
+| Press **Delete** on the CSV invoice | It disappears from the list |
+
+Then check the server side:
+
+- `uploads/invoices/<Shop id>/` holds one file per listed invoice, with random names (no file names, no
+  extensions). The deleted invoice's file is gone.
+- In `npx prisma studio`: `Invoice` has the rows with status `uploaded`; `AuditEntry` has `invoice.upload` for
+  each upload and `invoice.delete` for the deletion.
+- Uninstall (below): `uploads/invoices/<Shop id>/` is removed together with the rows.
+
+Retention can't be waited for by hand. To see it, set one invoice's `status` to `approved` and its
+`approvedAt` to a date more than 30 days ago in Prisma Studio, then reload the Invoices page: the row stays,
+shows "file deleted on <today>", its file is gone from the folder and `AuditEntry` has `invoice.file.delete`.
+
 ## Uninstall and reinstall
 - Sample webhooks, from a second terminal (the port is in the `npm run dev` output):
 
@@ -183,7 +217,8 @@ another spelling, and "Harbor & Vine" with "Harbor and Vine Ltd", before opening
   own rows in place.
 - Uninstall under Settings → Apps. Shopify asks for a reason before the button works; any reason will do. The
   `app/uninstalled` webhook arrives within seconds, and afterwards `Shop`, `Supplier`, `SupplierAlias`,
-  `AuditEntry` and `Session` have no rows for the store.
+  `SupplierItem`, `Invoice`, `InvoiceLine`, `AuditEntry` and `Session` have no rows for the store, and
+  `uploads/invoices/<Shop id>/` is gone.
 - **To install again, stop `npm run dev` and start it again.** The preview link only installs the app while a
   fresh start is preparing the preview; with the old process still running it leads to "There's no page at
   this address". After the restart the same link opens the app, with no install screen, and the Suppliers page

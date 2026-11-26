@@ -1,6 +1,7 @@
 // Run: node --test app/lib/webhooks.test.ts
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { memoryStorage } from "./file-storage.ts";
 import { ensureShop, shopData } from "./shop-data.ts";
 import { createTestDb } from "./test-db.ts";
 import type { TestDb } from "./test-db.ts";
@@ -13,6 +14,11 @@ import {
 
 let testDb: TestDb;
 let counter = 0;
+const files = memoryStorage();
+const stores = () => ({ db: testDb.db, files });
+const PDF_BYTES = new TextEncoder().encode(
+  "%PDF-1.7\nsynthetic invoice\n%%EOF",
+);
 
 before(async () => {
   testDb = await createTestDb();
@@ -27,12 +33,25 @@ async function seedShop() {
   counter += 1;
   const domain = `webhook-shop-${counter}.myshopify.com`;
   const shop = await ensureShop(testDb.db, domain);
-  const data = shopData(testDb.db, { shopId: shop.id, actor: "user:1" });
+  const data = shopData(
+    testDb.db,
+    { shopId: shop.id, actor: "user:1" },
+    { files },
+  );
   const supplier = await data.suppliers.create({ name: "Acme Trading" });
   await data.suppliers.addAlias(supplier.id, "ACME Co.");
   await data.supplierItems.set({
     supplierId: supplier.id,
     inventoryItemId: "gid://shopify/InventoryItem/1001",
+  });
+  const invoice = await data.invoices.upload({
+    purchaseOrderId: "gid://shopify/InventoryPurchaseOrder/1",
+    purchaseOrderName: "#PO1",
+    fileName: "invoice.pdf",
+    bytes: PDF_BYTES,
+  });
+  await testDb.db.invoiceLine.create({
+    data: { shopId: shop.id, invoiceId: invoice.id, position: 0 },
   });
   await data.orderChecks.record([
     {
@@ -54,6 +73,9 @@ async function seedShop() {
   });
   return { domain, shopId: shop.id, data };
 }
+
+const filesOf = (shopId: string) =>
+  files.keys().filter((key) => key.startsWith(`${shopId}/`));
 
 /**
  * Row counts for a shop in every table that has a `shopId` column, read from the database
@@ -85,6 +107,8 @@ describe("handleShopWebhook", () => {
     const counts = await rowsByTable(shop.shopId);
     assert.deepEqual(Object.keys(counts), [
       "AuditEntry",
+      "Invoice",
+      "InvoiceLine",
       "PurchaseOrderCheck",
       "Supplier",
       "SupplierAlias",
@@ -93,6 +117,7 @@ describe("handleShopWebhook", () => {
     for (const [table, count] of Object.entries(counts)) {
       assert.ok(count > 0, `${table} has no seeded row`);
     }
+    assert.equal(filesOf(shop.shopId).length, 1);
   });
 
   for (const topic of ["APP_UNINSTALLED", "SHOP_REDACT"]) {
@@ -100,8 +125,9 @@ describe("handleShopWebhook", () => {
       const gone = await seedShop();
       const kept = await seedShop();
       const keptBefore = await rowsByTable(kept.shopId);
+      const keptFiles = filesOf(kept.shopId);
 
-      const outcome = await handleShopWebhook(testDb.db, topic, gone.domain);
+      const outcome = await handleShopWebhook(stores(), topic, gone.domain);
 
       assert.deepEqual(outcome, {
         action: "shop_data_deleted",
@@ -118,6 +144,7 @@ describe("handleShopWebhook", () => {
         0,
       );
       assert.equal(await sessions(gone.domain), 0);
+      assert.deepEqual(filesOf(gone.shopId), [], "uploaded files remain");
 
       assert.deepEqual(await rowsByTable(kept.shopId), keptBefore);
       assert.equal(
@@ -125,25 +152,54 @@ describe("handleShopWebhook", () => {
         1,
       );
       assert.equal(await sessions(kept.domain), 1);
+      assert.deepEqual(filesOf(kept.shopId), keptFiles);
     });
   }
 
+  test("keeps the rows when the files can't be deleted, so a retry can finish", async () => {
+    const shop = await seedShop();
+    const rowsBefore = await rowsByTable(shop.shopId);
+    const failing = {
+      ...files,
+      deleteShop: async () => {
+        throw new Error("disk unavailable");
+      },
+    };
+    await assert.rejects(
+      handleShopWebhook(
+        { db: testDb.db, files: failing },
+        "SHOP_REDACT",
+        shop.domain,
+      ),
+      /disk unavailable/,
+    );
+    assert.deepEqual(await rowsByTable(shop.shopId), rowsBefore);
+
+    const retried = await handleShopWebhook(
+      stores(),
+      "SHOP_REDACT",
+      shop.domain,
+    );
+    assert.equal(retried.action, "shop_data_deleted");
+    assert.deepEqual(filesOf(shop.shopId), []);
+  });
+
   test("is safe to repeat and to receive for a store it never saw", async () => {
     const shop = await seedShop();
-    await handleShopWebhook(testDb.db, "APP_UNINSTALLED", shop.domain);
+    await handleShopWebhook(stores(), "APP_UNINSTALLED", shop.domain);
 
     const nothingLeft = { action: "nothing_to_delete" };
     assert.deepEqual(
-      await handleShopWebhook(testDb.db, "APP_UNINSTALLED", shop.domain),
+      await handleShopWebhook(stores(), "APP_UNINSTALLED", shop.domain),
       nothingLeft,
     );
     assert.deepEqual(
-      await handleShopWebhook(testDb.db, "SHOP_REDACT", shop.domain),
+      await handleShopWebhook(stores(), "SHOP_REDACT", shop.domain),
       nothingLeft,
     );
     assert.deepEqual(
       await handleShopWebhook(
-        testDb.db,
+        stores(),
         "shop/redact",
         "never-installed.myshopify.com",
       ),
@@ -161,18 +217,19 @@ describe("handleShopWebhook", () => {
     const later = new Date(installedAt.getTime() + 60_000);
 
     assert.deepEqual(
-      await handleShopWebhook(testDb.db, "APP_UNINSTALLED", shop.domain, {
+      await handleShopWebhook(stores(), "APP_UNINSTALLED", shop.domain, {
         triggeredAt: earlier,
       }),
       { action: "stale_uninstall_ignored" },
     );
     assert.deepEqual(await rowsByTable(shop.shopId), rowsBefore);
     assert.equal(await sessions(shop.domain), 1);
+    assert.equal(filesOf(shop.shopId).length, 1);
 
     // shop/redact is an erasure request: it is carried out whatever its timestamp.
     const other = await seedShop();
     const redacted = await handleShopWebhook(
-      testDb.db,
+      stores(),
       "SHOP_REDACT",
       other.domain,
       { triggeredAt: earlier },
@@ -181,7 +238,7 @@ describe("handleShopWebhook", () => {
 
     // An uninstall triggered after the install is real.
     const real = await handleShopWebhook(
-      testDb.db,
+      stores(),
       "APP_UNINSTALLED",
       shop.domain,
       { triggeredAt: later },
@@ -195,7 +252,7 @@ describe("handleShopWebhook", () => {
 
   test("a store that reinstalls starts empty", async () => {
     const shop = await seedShop();
-    await handleShopWebhook(testDb.db, "APP_UNINSTALLED", shop.domain);
+    await handleShopWebhook(stores(), "APP_UNINSTALLED", shop.domain);
 
     const again = await ensureShop(testDb.db, shop.domain);
     assert.notEqual(again.id, shop.shopId);
@@ -209,7 +266,7 @@ describe("handleShopWebhook", () => {
       const shop = await seedShop();
       const rowsBefore = await rowsByTable(shop.shopId);
 
-      const outcome = await handleShopWebhook(testDb.db, topic, shop.domain);
+      const outcome = await handleShopWebhook(stores(), topic, shop.domain);
 
       assert.deepEqual(outcome, { action: "no_customer_data" });
       assert.deepEqual(await rowsByTable(shop.shopId), rowsBefore);
@@ -221,7 +278,7 @@ describe("handleShopWebhook", () => {
     const shop = await seedShop();
     const rowsBefore = await rowsByTable(shop.shopId);
     assert.deepEqual(
-      await handleShopWebhook(testDb.db, "PRODUCTS_UPDATE", shop.domain),
+      await handleShopWebhook(stores(), "PRODUCTS_UPDATE", shop.domain),
       { action: "ignored" },
     );
     assert.deepEqual(await rowsByTable(shop.shopId), rowsBefore);

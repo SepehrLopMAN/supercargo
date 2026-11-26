@@ -1,4 +1,5 @@
 import prisma from "./db.server";
+import { invoiceFiles, startInvoiceRetention } from "./invoice-files.server";
 import { loadFailureLine } from "./lib/load-problem";
 import type { ReportLoadFailure } from "./lib/load-problem";
 import { ensureShop, shopData } from "./lib/shop-data";
@@ -16,10 +17,12 @@ import { authenticate } from "./shopify.server";
 export async function authenticateShop(request: Request) {
   const context = await authenticate.admin(request);
   const shop = await ensureShop(prisma, context.session.shop);
-  const data = shopData(prisma, {
-    shopId: shop.id,
-    actor: `user:${context.sessionToken.sub}`,
-  });
+  startInvoiceRetention();
+  const data = shopData(
+    prisma,
+    { shopId: shop.id, actor: `user:${context.sessionToken.sub}` },
+    { files: invoiceFiles },
+  );
   // The typed entry point for the modules in app/lib/shopify/.
   const graphql: AdminGraphql = (query, options) =>
     context.admin.graphql(query, options);

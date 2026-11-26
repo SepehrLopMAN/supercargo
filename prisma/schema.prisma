@@ -51,6 +51,8 @@ model Shop {
   suppliers       Supplier[]
   supplierAliases SupplierAlias[]
   supplierItems   SupplierItem[]
+  invoices        Invoice[]
+  invoiceLines    InvoiceLine[]
   auditEntries    AuditEntry[]
   orderChecks     PurchaseOrderCheck[]
 }
@@ -111,6 +113,73 @@ model SupplierItem {
   // tightening it later would not be.
   @@unique([shopId, inventoryItemId])
   @@index([supplierId, shopId])
+}
+
+// A supplier invoice the merchant uploaded against one of Shopify's purchase orders. The file
+// itself lives in file storage under `storageKey`; the row and its lines outlive the file,
+// which is deleted 30 days after approval (see app/lib/invoices.ts).
+model Invoice {
+  id                String    @id @default(cuid())
+  shopId            String
+  // Shopify global ID, e.g. gid://shopify/InventoryPurchaseOrder/123
+  purchaseOrderId   String
+  // The order's name when the invoice was uploaded, so the list needs no Shopify read.
+  purchaseOrderName String
+  // uploaded | read | reviewed | approved
+  status            String    @default("uploaded")
+  // Read from the document later. Money is a decimal string, never a float.
+  invoiceNo         String?
+  // YYYY-MM-DD as printed on the invoice.
+  invoiceDate       String?
+  currency          String?
+  subtotal          String?
+  tax               String?
+  shipping          String?
+  total             String?
+  // The file as uploaded. `storageKey` is null once the file has been deleted.
+  fileName          String
+  // pdf | csv | xlsx | png | jpeg, detected from the file's bytes.
+  fileType          String
+  fileSize          Int
+  storageKey        String?
+  fileDeletedAt     DateTime?
+  approvedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  shop  Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  lines InvoiceLine[]
+
+  @@unique([id, shopId])
+  @@index([shopId, createdAt])
+  // The retention sweep looks for approved invoices that still have a file.
+  @@index([status, approvedAt])
+}
+
+model InvoiceLine {
+  id          String  @id @default(cuid())
+  shopId      String
+  invoiceId   String
+  // Order of the line on the invoice, from 0.
+  position    Int
+  description String?
+  supplierSku String?
+  // Decimal strings as read; null when the reader could not read them.
+  quantity    String?
+  unitPrice   String?
+  lineTotal   String?
+  // Lowest confidence of the line's fields, from 0 to 1, as a decimal string.
+  confidence  String?
+  // Set by the match code only.
+  flag        String?
+  // Shopify global ID of the purchase order line it was paired with.
+  poLineId    String?
+
+  shop    Shop    @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  invoice Invoice @relation(fields: [invoiceId, shopId], references: [id, shopId], onDelete: Cascade)
+
+  @@unique([invoiceId, position])
+  @@index([invoiceId, shopId])
 }
 
 // The receiving state of a purchase order the last time the app worked it out from Shopify.

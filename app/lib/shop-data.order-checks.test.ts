@@ -8,6 +8,7 @@ import {
   shopData,
 } from "./shop-data.ts";
 import type { OrderCheckInput, ShopData } from "./shop-data.ts";
+import { memoryStorage } from "./file-storage.ts";
 import { createTestDb } from "./test-db.ts";
 import type { TestDb } from "./test-db.ts";
 
@@ -159,7 +160,7 @@ describe("orderChecks", () => {
   test("deleting a shop's data removes its checks", async () => {
     const shop = await newShop();
     await shop.orderChecks.record([check(1)]);
-    await deleteShopData(testDb.db, shop.domain);
+    await deleteShopData(testDb.db, memoryStorage(), shop.domain);
     assert.equal(
       await testDb.db.purchaseOrderCheck.count({
         where: { shopId: shop.shopId },
