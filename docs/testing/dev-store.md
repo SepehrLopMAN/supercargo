@@ -207,6 +207,38 @@ Then check the server side:
   each upload and `invoice.delete` for the deletion.
 - Uninstall (below): `uploads/invoices/<Shop id>/` is removed together with the rows.
 
+### Invoice review
+Make `review-invoice.csv` for purchase order A. Use the unit costs A shows in the admin: write `<tape cost>` as
+the Packing Tape cost plus 0.50 and `<twine cost>` as the Jute Twine Roll cost unchanged; the totals column is
+quantity × price.
+
+```
+Description,Qty,Unit price,Total
+Packing Tape,10,<tape cost>,<10 × tape cost>
+Jute Twine Roll,6,<twine cost>,<6 × twine cost>
+Bubble Wrap Roll,1,5.00,5.00
+```
+
+Upload it for A, then press its file name in the list to open the review page.
+
+| Do | Expected |
+|---|---|
+| Open the review page | "Read the invoice" with a **Read the file** button and an empty "Correct the values" form with one blank line |
+| Press **Read the file** | Banner "The file was read…"; the form holds the three lines. Status on the Invoices page becomes "Read" |
+| Look at "Invoice against order" | Packing Tape paired with A's tape line ("matched by description"): "Billed at <tape cost> each, ordered at <A's cost> (difference 0.5)", amount at stake 5.00. Jute Twine Roll: "Billed for 6, 3 accepted", amount at stake 3 × twine cost. Bubble Wrap Roll: "Not on the order", "Billed 5, but not on the order (or not recognised)" |
+| Summary | Supplier `Kestrel Supply Inc.`, invoice "No number · no date" (the CSV has neither), order total and accepted total at cost, "Open differences" 3, "In dispute (0)" 0.00 |
+| Accept the tape difference | Its badge shows "Accepted"; open differences 2 |
+| Choose Dispute with no note and save | "Add a note saying what you dispute"; nothing changes |
+| Dispute the twine line with the note "3 still missing", and the bubble wrap with "Not ordered" | Both show "Disputed"; open differences 0; in dispute (2) is 3 × twine cost + 5.00; the invoice's status becomes "Reviewed" |
+| In the form, change the twine quantity to 4 and press **Save and check again** | The twine flag reads "Billed for 4, 3 accepted" and is open again (the decision was on 6); status back to "Read" |
+| Tick **Remove** on the bubble wrap line and save | The line and its flag are gone; the amount in dispute drops by 5.00 |
+| Type `Freight`, total `-2` in the blank line and save | A new line "Not on the order" appears with its own flag |
+| Type `abc` as a quantity, or `2026-02-30` as the date, and save | The field is marked ("Enter a number, like 12.50" / "Enter the date as YYYY-MM-DD"); nothing is saved |
+
+Also: a scanned or photographed invoice marks its weaker lines "Check: read with low confidence"; an invoice
+for draft order B shows "The order is still a draft in Shopify"; `AuditEntry` has `invoice.file.read`,
+`invoice.read`, `invoice.correct`, `invoice.decision` and `invoice.status` entries.
+
 Retention can't be waited for by hand. To see it, set one invoice's `status` to `approved` and its
 `approvedAt` to a date more than 30 days ago in Prisma Studio, then reload the Invoices page: the row stays,
 shows "file deleted on <today>", its file is gone from the folder and `AuditEntry` has `invoice.file.delete`.

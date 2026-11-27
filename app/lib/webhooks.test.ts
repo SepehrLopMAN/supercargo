@@ -53,6 +53,12 @@ async function seedShop() {
   await testDb.db.invoiceLine.create({
     data: { shopId: shop.id, invoiceId: invoice.id, position: 0 },
   });
+  await data.invoices.decide(invoice.id, {
+    flagKey: "invoice:total_does_not_add_up",
+    flagValues: "{}",
+    decision: "accept",
+    note: null,
+  });
   await data.orderChecks.record([
     {
       purchaseOrderId: "gid://shopify/InventoryPurchaseOrder/1",
@@ -108,6 +114,7 @@ describe("handleShopWebhook", () => {
     assert.deepEqual(Object.keys(counts), [
       "AuditEntry",
       "Invoice",
+      "InvoiceDecision",
       "InvoiceLine",
       "PurchaseOrderCheck",
       "Supplier",

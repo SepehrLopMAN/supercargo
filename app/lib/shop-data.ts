@@ -7,6 +7,7 @@
 
 import type {
   Invoice,
+  InvoiceLine,
   Prisma,
   PrismaClient,
   Shop,
@@ -58,6 +59,8 @@ const MAX_DOMAIN_LENGTH = 255;
 const INVENTORY_ITEM_GID = /^gid:\/\/shopify\/InventoryItem\/\d+$/;
 const PURCHASE_ORDER_GID = /^gid:\/\/shopify\/InventoryPurchaseOrder\/\d+$/;
 const INVOICES_LISTED = 200;
+const MAX_INVOICE_LINES = 300;
+const MAX_DECISION_NOTE = 1000;
 
 export const INVOICE_STATUSES = [
   "uploaded",
@@ -245,6 +248,36 @@ export interface InvoiceUpload {
   bytes: Uint8Array;
 }
 
+/** An invoice's values as read or corrected; strings as typed, amounts as decimal strings. */
+export interface InvoiceValuesInput {
+  header: {
+    invoiceNo: string | null;
+    invoiceDate: string | null;
+    currency: string | null;
+    subtotal: string | null;
+    tax: string | null;
+    shipping: string | null;
+    total: string | null;
+  };
+  lines: {
+    /** A stored line's ID, or null for a new line. */
+    id: string | null;
+    description: string | null;
+    supplierSku: string | null;
+    quantity: string | null;
+    unitPrice: string | null;
+    lineTotal: string | null;
+    confidence: string | null;
+  }[];
+}
+
+export interface InvoiceDecisionInput {
+  flagKey: string;
+  flagValues: string;
+  decision: string;
+  note: string | null;
+}
+
 export interface InvoiceFile {
   bytes: Uint8Array;
   fileName: string;
@@ -298,6 +331,32 @@ function invoiceSnapshot(invoice: Invoice): Prisma.InputJsonObject {
     fileName: invoice.fileName,
     fileType: invoice.fileType,
     fileSize: invoice.fileSize,
+  };
+}
+
+function valuesSnapshot(
+  invoice: Invoice,
+  lines: InvoiceLine[],
+): Prisma.InputJsonObject {
+  return {
+    header: {
+      invoiceNo: invoice.invoiceNo,
+      invoiceDate: invoice.invoiceDate,
+      currency: invoice.currency,
+      subtotal: invoice.subtotal,
+      tax: invoice.tax,
+      shipping: invoice.shipping,
+      total: invoice.total,
+    },
+    lines: lines.map((l) => ({
+      id: l.id,
+      description: l.description,
+      supplierSku: l.supplierSku,
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      lineTotal: l.lineTotal,
+      confidence: l.confidence,
+    })),
   };
 }
 
@@ -839,7 +898,160 @@ export function shopData(
     get(id: string) {
       return db.invoice.findFirst({
         where: { id, shopId },
-        include: { lines: { orderBy: { position: "asc" } } },
+        include: {
+          lines: { orderBy: { position: "asc" } },
+          decisions: true,
+        },
+      });
+    },
+
+    /**
+     * Replaces the invoice's read values and lines: the reader's output ("invoice.read") or the
+     * merchant's corrections ("invoice.correct"). Lines keep their IDs, so decisions stay tied
+     * to them; a line ID that isn't one of this invoice's lines is rejected. An uploaded invoice
+     * becomes "read". An approved invoice can't change.
+     */
+    async saveValues(
+      id: string,
+      values: InvoiceValuesInput,
+      action: "invoice.read" | "invoice.correct",
+    ): Promise<void> {
+      if (values.lines.length > MAX_INVOICE_LINES) {
+        throw new ValidationError("lines", "Too many invoice lines");
+      }
+      await write("The invoice could not be saved", async (tx) => {
+        const before = await requireInvoice(tx, id);
+        if (before.status === "approved") {
+          throw new ValidationError(
+            "invoice",
+            "An approved invoice can't be changed",
+          );
+        }
+        // Reading the file again would replace the merchant's corrections and drop their
+        // decisions, so the reader's output is saved only once (a stale tab or a double submit).
+        if (action === "invoice.read" && before.status !== "uploaded") {
+          throw new ValidationError(
+            "invoice",
+            "The invoice was already read. Correct its values below.",
+          );
+        }
+        const stored = await tx.invoiceLine.findMany({
+          where: { invoiceId: id, shopId },
+          orderBy: { position: "asc" },
+        });
+        const storedIds = new Set(stored.map((l) => l.id));
+        const kept = new Set<string>();
+        for (const line of values.lines) {
+          if (line.id === null) continue;
+          if (!storedIds.has(line.id) || kept.has(line.id)) {
+            throw new ValidationError("lines", "Unknown invoice line");
+          }
+          kept.add(line.id);
+        }
+        const h = values.header;
+        await tx.invoice.update({
+          where: { id, shopId },
+          data: {
+            invoiceNo: h.invoiceNo,
+            invoiceDate: h.invoiceDate,
+            currency: h.currency,
+            subtotal: h.subtotal,
+            tax: h.tax,
+            shipping: h.shipping,
+            total: h.total,
+            status: before.status === "uploaded" ? "read" : before.status,
+          },
+        });
+        // Positions are unique per invoice, so the old rows go before the new order is written.
+        await tx.invoiceLine.deleteMany({ where: { invoiceId: id, shopId } });
+        await tx.invoiceLine.createMany({
+          data: values.lines.map((line, position) => ({
+            ...(line.id === null ? {} : { id: line.id }),
+            shopId,
+            invoiceId: id,
+            position,
+            description: line.description,
+            supplierSku: line.supplierSku,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+            lineTotal: line.lineTotal,
+            confidence: line.confidence,
+          })),
+        });
+        // Decisions on removed lines go with them; the others stay, and count only while
+        // their difference still shows the same numbers.
+        for (const line of stored) {
+          if (kept.has(line.id)) continue;
+          await tx.invoiceDecision.deleteMany({
+            where: { invoiceId: id, shopId, flagKey: { startsWith: `${line.id}:` } },
+          });
+        }
+        await writeAudit(tx, {
+          action,
+          entityType: "Invoice",
+          entityId: id,
+          before: valuesSnapshot(before, stored),
+          after: {
+            header: { ...h },
+            lines: values.lines.map((l) => ({ ...l })),
+          },
+        });
+      });
+    },
+
+    /**
+     * Records the merchant's decision on one difference: accept it, or dispute it with a note.
+     * `flagValues` are the numbers the difference showed, so a later correction reopens it.
+     */
+    async decide(id: string, input: InvoiceDecisionInput): Promise<void> {
+      if (input.decision !== "accept" && input.decision !== "dispute") {
+        throw new ValidationError("decision", "Choose accept or dispute");
+      }
+      const note = input.note?.trim() || null;
+      if (input.decision === "dispute" && note === null) {
+        throw new ValidationError("note", "Add a note saying what you dispute");
+      }
+      if (note !== null && note.length > MAX_DECISION_NOTE) {
+        throw new ValidationError("note", "The note is too long");
+      }
+      if (input.flagKey === "" || input.flagKey.length > 200) {
+        throw new ValidationError("flagKey", "Unknown difference");
+      }
+      await write("The decision could not be saved", async (tx) => {
+        const invoice = await requireInvoice(tx, id);
+        if (invoice.status === "approved") {
+          throw new ValidationError(
+            "invoice",
+            "An approved invoice can't be changed",
+          );
+        }
+        const before = await tx.invoiceDecision.findFirst({
+          where: { invoiceId: id, shopId, flagKey: input.flagKey },
+        });
+        const data = {
+          flagValues: input.flagValues,
+          decision: input.decision,
+          note,
+        };
+        if (before) {
+          await tx.invoiceDecision.update({
+            where: { id: before.id, shopId },
+            data,
+          });
+        } else {
+          await tx.invoiceDecision.create({
+            data: { shopId, invoiceId: id, flagKey: input.flagKey, ...data },
+          });
+        }
+        await writeAudit(tx, {
+          action: "invoice.decision",
+          entityType: "Invoice",
+          entityId: id,
+          before: before
+            ? { flagKey: before.flagKey, decision: before.decision, note: before.note }
+            : undefined,
+          after: { flagKey: input.flagKey, ...data },
+        });
       });
     },
 

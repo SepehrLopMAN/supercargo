@@ -390,3 +390,202 @@ describe("file retention under concurrency", () => {
     assert.equal(deletions.length, 1);
   });
 });
+
+const HEADER = {
+  invoiceNo: "SG-1001",
+  invoiceDate: "2026-01-10",
+  currency: "EUR",
+  subtotal: "19.9",
+  tax: "0",
+  shipping: null,
+  total: "19.9",
+};
+
+function readLine(description: string, quantity: string) {
+  return {
+    id: null,
+    description,
+    supplierSku: null,
+    quantity,
+    unitPrice: "1",
+    lineTotal: quantity,
+    confidence: "0.9",
+  };
+}
+
+describe("invoices.saveValues", () => {
+  test("stores the read values, makes an uploaded invoice read and audits the change", async () => {
+    const data = await newShop();
+    const invoice = await upload(data);
+    await data.invoices.saveValues(
+      invoice.id,
+      { header: HEADER, lines: [readLine("Jar", "10"), readLine("Lid", "6")] },
+      "invoice.read",
+    );
+    const saved = await data.invoices.get(invoice.id);
+    assert.equal(saved?.status, "read");
+    assert.equal(saved?.invoiceNo, "SG-1001");
+    assert.equal(saved?.total, "19.9");
+    assert.deepEqual(
+      saved?.lines.map((l) => [l.position, l.description, l.quantity, l.confidence]),
+      [
+        [0, "Jar", "10", "0.9"],
+        [1, "Lid", "6", "0.9"],
+      ],
+    );
+    const [entry] = await data.audit.list({ entityId: invoice.id });
+    assert.equal(entry.action, "invoice.read");
+  });
+
+  test("corrections keep line IDs, reorder lines and drop the decisions of removed lines", async () => {
+    const data = await newShop();
+    const invoice = await upload(data);
+    await data.invoices.saveValues(
+      invoice.id,
+      { header: HEADER, lines: [readLine("Jar", "10"), readLine("Lid", "6")] },
+      "invoice.read",
+    );
+    const read = await data.invoices.get(invoice.id);
+    const [jar, lid] = read?.lines ?? [];
+    for (const key of [`${jar.id}:price_differs`, `${lid.id}:more_than_accepted`]) {
+      await data.invoices.decide(invoice.id, {
+        flagKey: key,
+        flagValues: "{}",
+        decision: "accept",
+        note: null,
+      });
+    }
+    await data.invoices.saveValues(
+      invoice.id,
+      {
+        header: { ...HEADER, total: "20" },
+        lines: [
+          { ...readLine("Lid", "5"), id: lid.id, confidence: null },
+          readLine("Freight", "1"),
+        ],
+      },
+      "invoice.correct",
+    );
+    const saved = await data.invoices.get(invoice.id);
+    assert.equal(saved?.total, "20");
+    assert.equal(saved?.lines[0].id, lid.id);
+    assert.equal(saved?.lines[0].quantity, "5");
+    assert.equal(saved?.lines[1].description, "Freight");
+    assert.deepEqual(
+      saved?.decisions.map((d) => d.flagKey),
+      [`${lid.id}:more_than_accepted`],
+    );
+    const [entry] = await data.audit.list({ entityId: invoice.id });
+    assert.equal(entry.action, "invoice.correct");
+  });
+
+  test("saves the reader's output only once, keeping the corrections made since", async () => {
+    const data = await newShop();
+    const invoice = await upload(data);
+    await data.invoices.saveValues(
+      invoice.id,
+      { header: HEADER, lines: [readLine("Jar", "10")] },
+      "invoice.read",
+    );
+    const [jar] = (await data.invoices.get(invoice.id))?.lines ?? [];
+    await data.invoices.saveValues(
+      invoice.id,
+      { header: HEADER, lines: [{ ...readLine("Jar", "12"), id: jar.id, confidence: null }] },
+      "invoice.correct",
+    );
+    await assert.rejects(
+      data.invoices.saveValues(
+        invoice.id,
+        { header: HEADER, lines: [readLine("Jar", "10")] },
+        "invoice.read",
+      ),
+      ValidationError,
+    );
+    const saved = await data.invoices.get(invoice.id);
+    assert.deepEqual(
+      saved?.lines.map((l) => [l.id, l.quantity]),
+      [[jar.id, "12"]],
+    );
+  });
+
+  test("rejects a line ID of another invoice and changes to an approved invoice", async () => {
+    const data = await newShop();
+    const a = await upload(data);
+    const b = await upload(data, "INV-002.pdf");
+    await data.invoices.saveValues(
+      a.id,
+      { header: HEADER, lines: [readLine("Jar", "10")] },
+      "invoice.read",
+    );
+    const aLine = (await data.invoices.get(a.id))?.lines[0];
+    await assert.rejects(
+      data.invoices.saveValues(
+        b.id,
+        { header: HEADER, lines: [{ ...readLine("Jar", "1"), id: aLine?.id ?? "" }] },
+        "invoice.correct",
+      ),
+      ValidationError,
+    );
+    await data.invoices.setStatus(a.id, "approved");
+    await assert.rejects(
+      data.invoices.saveValues(a.id, { header: HEADER, lines: [] }, "invoice.correct"),
+      ValidationError,
+    );
+    await assert.rejects(
+      data.invoices.decide(a.id, { flagKey: "invoice:x", flagValues: "{}", decision: "accept", note: null }),
+      ValidationError,
+    );
+  });
+});
+
+describe("invoices.decide", () => {
+  test("records and replaces a decision, each change audited; a dispute needs a note", async () => {
+    const data = await newShop();
+    const invoice = await upload(data);
+    const key = "invoice:total_does_not_add_up";
+    await data.invoices.decide(invoice.id, { flagKey: key, flagValues: "{\"a\":1}", decision: "accept", note: null });
+    await data.invoices.decide(invoice.id, { flagKey: key, flagValues: "{\"a\":1}", decision: "dispute", note: " Charged twice " });
+    const saved = await data.invoices.get(invoice.id);
+    assert.deepEqual(
+      saved?.decisions.map((d) => [d.flagKey, d.decision, d.note]),
+      [[key, "dispute", "Charged twice"]],
+    );
+    const entries = await data.audit.list({ entityId: invoice.id });
+    assert.deepEqual(
+      entries.filter((e) => e.action === "invoice.decision").length,
+      2,
+    );
+    await assert.rejects(
+      data.invoices.decide(invoice.id, { flagKey: key, flagValues: "{}", decision: "dispute", note: "  " }),
+      ValidationError,
+    );
+    await assert.rejects(
+      data.invoices.decide(invoice.id, { flagKey: key, flagValues: "{}", decision: "maybe", note: null }),
+      ValidationError,
+    );
+  });
+
+  test("another shop can't save values or decisions on an invoice, or see its decisions", async () => {
+    const owner = await newShop();
+    const other = await newShop();
+    const invoice = await upload(owner);
+    await assert.rejects(
+      other.invoices.saveValues(invoice.id, { header: HEADER, lines: [] }, "invoice.correct"),
+      NotFoundError,
+    );
+    await assert.rejects(
+      other.invoices.decide(invoice.id, { flagKey: "invoice:x", flagValues: "{}", decision: "accept", note: null }),
+      NotFoundError,
+    );
+    await owner.invoices.decide(invoice.id, { flagKey: "invoice:x", flagValues: "{}", decision: "accept", note: null });
+    // The table's own foreign key keeps a decision inside its invoice's shop.
+    await assert.rejects(
+      testDb.db.invoiceDecision.create({
+        data: { shopId: other.shopId, invoiceId: invoice.id, flagKey: "invoice:y", flagValues: "{}", decision: "accept" },
+      }),
+    );
+    assert.equal(await other.invoices.get(invoice.id), null);
+    assert.deepEqual(await other.audit.list(), []);
+    assert.equal((await owner.invoices.get(invoice.id))?.decisions.length, 1);
+  });
+});

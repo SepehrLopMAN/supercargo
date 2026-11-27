@@ -48,13 +48,14 @@ model Shop {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  suppliers       Supplier[]
-  supplierAliases SupplierAlias[]
-  supplierItems   SupplierItem[]
-  invoices        Invoice[]
-  invoiceLines    InvoiceLine[]
-  auditEntries    AuditEntry[]
-  orderChecks     PurchaseOrderCheck[]
+  suppliers        Supplier[]
+  supplierAliases  SupplierAlias[]
+  supplierItems    SupplierItem[]
+  invoices         Invoice[]
+  invoiceLines     InvoiceLine[]
+  invoiceDecisions InvoiceDecision[]
+  auditEntries     AuditEntry[]
+  orderChecks      PurchaseOrderCheck[]
 }
 
 model Supplier {
@@ -147,8 +148,9 @@ model Invoice {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  shop  Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
-  lines InvoiceLine[]
+  shop      Shop              @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  lines     InvoiceLine[]
+  decisions InvoiceDecision[]
 
   @@unique([id, shopId])
   @@index([shopId, createdAt])
@@ -179,6 +181,28 @@ model InvoiceLine {
   invoice Invoice @relation(fields: [invoiceId, shopId], references: [id, shopId], onDelete: Cascade)
 
   @@unique([invoiceId, position])
+  @@index([invoiceId, shopId])
+}
+
+// The merchant's decision on one difference the match found between an invoice and its order.
+// `flagKey` names the difference ("<invoice line id>:<kind>", or "invoice:<kind>"); `flagValues`
+// holds the numbers it was decided on, so a decision stops counting once a correction changes them.
+model InvoiceDecision {
+  id         String   @id @default(cuid())
+  shopId     String
+  invoiceId  String
+  flagKey    String
+  flagValues String
+  // accept | dispute
+  decision   String
+  note       String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  shop    Shop    @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  invoice Invoice @relation(fields: [invoiceId, shopId], references: [id, shopId], onDelete: Cascade)
+
+  @@unique([invoiceId, flagKey])
   @@index([invoiceId, shopId])
 }
 

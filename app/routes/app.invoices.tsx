@@ -187,7 +187,9 @@ function InvoiceList({ invoices }: { invoices: InvoiceRow[] }) {
           <s-table-row key={invoice.id}>
             <s-table-cell>
               <s-stack gap="small-200">
-                <s-text>{invoice.fileName}</s-text>
+                <s-link href={`/app/invoices/${invoice.id}`}>
+                  {invoice.fileName}
+                </s-link>
                 <s-text color="subdued">
                   {invoice.fileDeletedOn
                     ? `${invoice.fileType}, file deleted on ${invoice.fileDeletedOn}`

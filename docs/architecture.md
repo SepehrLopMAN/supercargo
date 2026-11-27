@@ -24,6 +24,7 @@ Ours (every table has `shopId`):
 | SupplierItem | supplierId, inventoryItemId, supplierSku, packSize, leadTimeOverrideDays | One supplier per inventory item for now |
 | Invoice | purchaseOrderId, purchaseOrderName, status, invoiceNo, invoiceDate, currency, subtotal/tax/shipping/total, fileName, fileType, fileSize, storageKey, approvedAt, fileDeletedAt | `status`: uploaded, read, reviewed, approved. The file is in file storage under `storageKey`; null once deleted |
 | InvoiceLine | invoiceId, position, description, supplierSku, quantity, unitPrice, lineTotal, confidence, flag, poLineId | Amounts as decimal strings; `flag` is set by code only. Composite key `(invoiceId, shopId)` |
+| InvoiceDecision | invoiceId, flagKey, flagValues, decision, note | The merchant's accept or dispute on one difference the match found. Counts only while the difference shows the same numbers (`flagValues`) |
 | Dispatch | poId, status, eta, tokenHash, supplierNote, expiresAt | Only the token's hash is stored |
 | ReorderRun / ReorderLine | coverDays; dailySales, onHand, incoming, suggestedQty, finalQty | The merchant's edit is kept next to the suggestion |
 | PurchaseOrderCheck | purchaseOrderId, state, name, supplierName, date, totals, checkedAt | The receiving state of a placed purchase order as last worked out from Shopify (`waiting` or `settled`). Derived data: replaced or deleted freely, no audit entries |
@@ -160,6 +161,17 @@ without control characters (any 8-bit encoding; UTF-16 is refused). The name's e
 bytes. The file name is stored cleaned (no folders, control or direction characters, at most 200 characters).
 An invoice that is not approved can be deleted with its file; an approved one stays as the record of the cost
 change.
+
+**Invoice review** (`/app/invoices/:id`, `app/lib/invoice-review.ts`). An uploaded invoice is read on request
+(**Read the file**: the local reader, values and lines saved, status `read`) or typed in by hand. Every value
+can be corrected and lines added or removed; each save re-runs `matchInvoice` against the order, its receiving
+(from shipments) and the saved supplier SKUs. Lines keep their IDs across corrections, so a difference is
+named `<line id>:<kind>` (`invoice:<kind>` for the whole invoice). A decision (accept, or dispute with a note)
+stores the difference's numbers as the server's match shows them, never as the form sent them; when a
+correction changes those numbers the difference is open again. Lines read below 0.8 confidence are marked.
+The summary shows open differences and the amount in dispute: per line the largest disputed amount (a line's
+quantity and price differences overlap), plus whole-invoice differences. With nothing open the invoice is
+`reviewed`; reopening a difference moves it back to `read`. Shopify is only read; nothing is written there.
 
 **File storage and retention.** `app/lib/file-storage.ts` defines `FileStorage` (`put`, `get`, `delete`,
 `deleteShop`). The app uses `localDiskStorage` on the folder in `INVOICE_STORAGE_DIR`, by default
