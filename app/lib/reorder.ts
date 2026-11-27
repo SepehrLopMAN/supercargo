@@ -1,12 +1,13 @@
 // Reorder suggestion (docs/architecture.md, "Reorder"). Plain arithmetic, no AI.
-// suggested = max(0, dailySales × (leadTimeDays + coverDays) − (onHand + incoming)), rounded up,
-// then rounded up to the supplier's pack size.
+// suggested = max(0, dailySales × (leadTimeDays + coverDays) − (onHand + incoming + onOrder)),
+// rounded up, then rounded up to the supplier's pack size.
 
 export type ReorderInput = {
   unitsSold: number; // units sold in the sales window
   windowDays: number; // length of the sales window
   onHand: number; // available now, all locations
-  incoming: number; // already ordered, not yet received
+  incoming: number; // Shopify's incoming: on a shipment, not yet received
+  onOrder: number; // on a placed purchase order, not yet shipped (app/lib/on-order.ts)
   leadTimeDays: number;
   coverDays: number;
   packSize?: number; // supplier sells in multiples of this (default 1)
@@ -17,7 +18,7 @@ export type ReorderResult = { dailySales: number; need: number; suggested: numbe
 export function suggestReorder(i: ReorderInput): ReorderResult {
   if (i.windowDays <= 0) throw new Error("windowDays must be > 0");
   const dailySales = i.unitsSold / i.windowDays;
-  const need = dailySales * (i.leadTimeDays + i.coverDays) - (i.onHand + i.incoming);
+  const need = dailySales * (i.leadTimeDays + i.coverDays) - (i.onHand + i.incoming + i.onOrder);
   const pack = i.packSize && i.packSize > 1 ? i.packSize : 1;
   // Round to 6 decimals first so float noise (e.g. 29.6000000001) doesn't add a unit.
   const units = Math.ceil(Math.round(Math.max(0, need) * 1e6) / 1e6);
@@ -32,6 +33,7 @@ export type VariantRow = {
   supplier: string;
   onHand: number;
   incoming: number;
+  onOrder: number;
   unitsSold: number;
 };
 

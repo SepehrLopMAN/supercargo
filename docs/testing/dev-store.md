@@ -211,6 +211,20 @@ Retention can't be waited for by hand. To see it, set one invoice's `status` to 
 `approvedAt` to a date more than 30 days ago in Prisma Studio, then reload the Invoices page: the row stays,
 shows "file deleted on <today>", its file is gone from the folder and `AuditEntry` has `invoice.file.delete`.
 
+## Reorder: stock on order
+There is no Reorder page yet; it comes with the page grouped by supplier. When it exists, its "On order" column
+should show, with the purchase orders above:
+
+| Item | On order | Why |
+|---|---|---|
+| Packing Tape | 0 | A: all 10 accepted |
+| Jute Twine Roll | 0 | A: 3 accepted, 1 rejected, 2 in transit (those 2 are in Shopify's incoming, not here) |
+| Kraft Mailer Box Small | 0 | B is a draft: nothing ordered yet |
+| Glass Jar 250 ml | 12, from C | C is ordered and has no transfer |
+
+Then create a transfer on C for 5 jars and leave it as a draft: still 12. Mark it in transit: 7 (the 5 move to
+Shopify's incoming). Each suggestion drops by the units on order, so the same stock isn't suggested twice.
+
 ## Uninstall and reinstall
 - Sample webhooks, from a second terminal (the port is in the `npm run dev` output):
 

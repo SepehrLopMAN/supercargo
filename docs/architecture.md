@@ -287,6 +287,14 @@ expiry) → email with the link → supplier confirms, confirms with changes, or
 States: Sent → Opened → Confirmed | Changed | Declined; Sent → Overdue (3 days); Sent → Expired (30 days).
 
 **Reorder.** Load stock per location, incoming, open PO quantities and 90 days of sales → per item:
-`suggested = ceil(dailySales × (leadTime + coverDays) − (onHand + incoming))`, rounded up to the pack size,
-never below 0 → grouped by supplier → merchant edits → CSV export for Shopify's PO import. No AI: arithmetic
-is cheaper, explainable and testable.
+`suggested = ceil(dailySales × (leadTime + coverDays) − (onHand + incoming + onOrder))`, rounded up to the pack
+size, never below 0 → grouped by supplier → merchant edits → CSV export for Shopify's PO import. No AI:
+arithmetic is cheaper, explainable and testable.
+
+`onOrder` (`app/lib/on-order.ts`, `onOrderNotShipped`) is what Shopify's `incoming` leaves out: units on placed
+(`ORDERED`) purchase orders that are not yet accepted, rejected or on a shipment. It is the `notShipped` of
+`deriveReceiving` per line, summed per inventory item over all open orders, with each order's share kept so the
+page can show where the number came from ("6 on #PO12, 4 on #PO15"). Units in transit are not added (Shopify's
+`incoming` has them), draft orders and draft shipments add nothing to `incoming`, so a draft order counts 0 and
+a draft shipment's units still count as on order. Rejected units count as arrived. Lines whose product was
+deleted are left out. An over-delivery on one order does not reduce what another order still owes.
