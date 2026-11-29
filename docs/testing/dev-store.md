@@ -243,6 +243,20 @@ Retention can't be waited for by hand. To see it, set one invoice's `status` to 
 `approvedAt` to a date more than 30 days ago in Prisma Studio, then reload the Invoices page: the row stays,
 shows "file deleted on <today>", its file is gone from the folder and `AuditEntry` has `invoice.file.delete`.
 
+## CSV downloads
+Each list page has a download button. Open each file in a spreadsheet app and in a text editor.
+
+| Page | Button | Expected file |
+|---|---|---|
+| Purchase orders | **Download all purchase orders (CSV)** | `purchase-orders-<today>.csv`, one row per line, newest order first: C's jar line (Not received, Not shipped 12), B's mailer box line (Draft), then A's tape (Received) and twine (Partial: Accepted 3, Rejected 1, In transit 2) lines. Unit cost is a number such as `2.50`; Currency has the code |
+| Suppliers (with suppliers saved) | **Download CSV** | `suppliers-<today>.csv`: each saved supplier with email, lead time in days and other spellings joined with `; ` ("Kestrel Supply Inc." for Kestrel Supply). `Çınar Tekstil` shows its accents |
+| Invoices (with an invoice uploaded) | **Download CSV** | `invoices-<today>.csv`: every invoice with its purchase order, file, status and upload day; the read values (number, date, amounts) once it has been read, empty before |
+
+- With more than 20 purchase orders the file still has every order, not only the first page.
+- Save a supplier named `=1+1`: the file shows `'=1+1` as text, and nothing is calculated.
+- The text editor shows commas between cells and quotes around a name that has a comma, such as
+  `"Smith, Jones"`.
+
 ## Reorder: stock on order
 There is no Reorder page yet; it comes with the page grouped by supplier. When it exists, its "On order" column
 should show, with the purchase orders above:

@@ -20,6 +20,7 @@ import { listShipmentsForPurchaseOrder } from "../lib/shopify/shipments";
 import { ORDER_STATUS } from "../order-labels";
 import type { Tone } from "../order-labels";
 import { authenticateShop, logLoadFailure } from "../shop.server";
+import { CsvDownload } from "../components/csv-download";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { data: shopData, graphql } = await authenticateShop(request);
@@ -192,6 +193,10 @@ export default function PurchaseOrders() {
           orders and their shipments. Shopify keeps a received order marked as
           Ordered, so the status here is worked out from the shipments.
         </s-paragraph>
+        <CsvDownload
+          href="/app/purchase-orders/csv"
+          label="Download all purchase orders (CSV)"
+        />
       </s-section>
 
       {data.orders.map((order) => (

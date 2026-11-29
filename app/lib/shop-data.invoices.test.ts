@@ -147,6 +147,7 @@ describe("invoices: shop scoping", () => {
     const invoice = await upload(owner);
 
     assert.deepEqual(await other.invoices.list(), []);
+    assert.deepEqual(await other.invoices.listForExport(), []);
     assert.equal(await other.invoices.get(invoice.id), null);
     await assert.rejects(other.invoices.readFile(invoice.id), NotFoundError);
     await assert.rejects(
@@ -190,6 +191,28 @@ describe("invoices: shop scoping", () => {
     assert.equal(await a.invoices.deleteExpiredFiles(now), 1);
     assert.deepEqual(shopFiles(a), []);
     assert.deepEqual(shopFiles(b), [ib.storageKey]);
+  });
+});
+
+describe("invoices.listForExport", () => {
+  test("every invoice of the shop, newest first, past the page's limit of 200", async () => {
+    const data = await newShop();
+    await testDb.db.invoice.createMany({
+      data: Array.from({ length: 205 }, (_, i) => ({
+        shopId: data.shopId,
+        purchaseOrderId: PO_1,
+        purchaseOrderName: "#PO1",
+        fileName: `INV-${i}.pdf`,
+        fileType: "pdf",
+        fileSize: 10,
+        createdAt: new Date(Date.UTC(2026, 0, 1) + i * DAY),
+      })),
+    });
+    const listed = await data.invoices.listForExport();
+    assert.equal(listed.length, 205);
+    assert.equal(listed[0].fileName, "INV-204.pdf");
+    assert.equal(listed[204].fileName, "INV-0.pdf");
+    assert.equal((await data.invoices.list()).length, 200);
   });
 });
 

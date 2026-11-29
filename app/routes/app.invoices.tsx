@@ -25,6 +25,7 @@ import type { LoadProblem } from "../lib/load-problem";
 import { listPurchaseOrders } from "../lib/shopify/purchase-orders";
 import { PayloadTooLargeError, readFormDataWithLimit } from "../lib/upload";
 import { authenticateShop, logLoadFailure } from "../shop.server";
+import { CsvDownload } from "../components/csv-download";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { data: shopData, graphql } = await authenticateShop(request);
@@ -253,6 +254,9 @@ export default function Invoices() {
             <s-banner tone="critical" heading="The invoice was not deleted">
               {deleteError}
             </s-banner>
+          ) : null}
+          {page.invoices.length > 0 ? (
+            <CsvDownload href="/app/invoices/csv" />
           ) : null}
           <InvoiceList invoices={page.invoices} />
         </s-stack>

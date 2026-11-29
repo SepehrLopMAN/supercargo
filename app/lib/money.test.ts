@@ -1,7 +1,7 @@
 // Run: node --test app/lib/money.test.ts
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { formatMoney, minorUnitDigits } from "./money.ts";
+import { formatAmount, formatMoney, minorUnitDigits } from "./money.ts";
 
 const money = (amount: string, currencyCode: string) => ({
   amount,
@@ -64,5 +64,18 @@ describe("formatMoney", () => {
   test("an amount that is not a plain decimal is shown as sent", () => {
     assert.equal(formatMoney(money("1e3", "USD")), "1e3 USD");
     assert.equal(formatMoney(money("", "USD")), " USD");
+  });
+});
+
+describe("formatAmount", () => {
+  test("is formatMoney without the currency code", () => {
+    assert.equal(formatAmount(money("1.2", "AMD")), "1.20");
+    assert.equal(formatAmount(money("-3.5", "EUR")), "-3.50");
+    assert.equal(formatAmount(money("500.0", "JPY")), "500");
+    assert.equal(formatAmount(money("0.455", "USD")), "0.455");
+  });
+
+  test("an amount that is not a plain decimal is returned as sent", () => {
+    assert.equal(formatAmount(money("1e3", "USD")), "1e3");
   });
 });

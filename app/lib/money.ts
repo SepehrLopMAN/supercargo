@@ -53,12 +53,17 @@ export function minorUnitDigits(currencyCode: string): number {
  * a unit cost of "0.455" stays "0.455". An amount that is not a plain decimal is shown as sent.
  */
 export function formatMoney(money: Money): string {
+  return `${formatAmount(money)} ${money.currencyCode}`;
+}
+
+/** The number part of `formatMoney`: "1.20" from `{ amount: "1.2", currencyCode: "AMD" }`. */
+export function formatAmount(money: Money): string {
   const match = PLAIN_DECIMAL.exec(money.amount);
-  if (!match) return `${money.amount} ${money.currencyCode}`;
+  if (!match) return money.amount;
   const [, sign, whole, fraction = ""] = match;
   const decimals = fraction
     .replace(/0+$/, "")
     .padEnd(minorUnitDigits(money.currencyCode), "0");
   const number = decimals === "" ? whole : `${whole}.${decimals}`;
-  return `${sign}${number} ${money.currencyCode}`;
+  return `${sign}${number}`;
 }

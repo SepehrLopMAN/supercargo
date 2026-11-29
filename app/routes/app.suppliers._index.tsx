@@ -26,6 +26,7 @@ import type {
   SupplierRow,
 } from "../lib/suppliers-page";
 import { authenticateShop, logLoadFailure } from "../shop.server";
+import { CsvDownload } from "../components/csv-download";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { data: shopData, graphql } = await authenticateShop(request);
@@ -162,49 +163,52 @@ function SavedSuppliers({
   }
   return (
     <s-section heading="Your suppliers">
-      <s-table>
-        <s-table-header-row>
-          <s-table-header listSlot="primary">Supplier</s-table-header>
-          <s-table-header listSlot="secondary">Email</s-table-header>
-          <s-table-header listSlot="labeled">Lead time</s-table-header>
-          <s-table-header listSlot="labeled">In Shopify as</s-table-header>
-          <s-table-header listSlot="inline">Edit</s-table-header>
-        </s-table-header-row>
-        <s-table-body>
-          {suppliers.map((supplier) => (
-            <s-table-row key={supplier.id}>
-              <s-table-cell>
-                <s-stack gap="small-200">
-                  <s-text>{supplier.name}</s-text>
-                  {supplier.alsoWrittenAs.length > 0 ? (
-                    <s-text color="subdued">
-                      {`Also written as ${supplier.alsoWrittenAs.join(", ")}`}
-                    </s-text>
-                  ) : null}
-                </s-stack>
-              </s-table-cell>
-              <s-table-cell>
-                {supplier.email ?? (
-                  <s-badge tone="warning">Missing email</s-badge>
-                )}
-              </s-table-cell>
-              <s-table-cell>
-                {supplier.leadTimeDays === null
-                  ? "—"
-                  : supplier.leadTimeDays === 1
-                    ? "1 day"
-                    : `${supplier.leadTimeDays} days`}
-              </s-table-cell>
-              <s-table-cell>
-                <Sources sources={supplier.sources} incomplete={incomplete} />
-              </s-table-cell>
-              <s-table-cell>
-                <s-link href={`/app/suppliers/${supplier.id}`}>Edit</s-link>
-              </s-table-cell>
-            </s-table-row>
-          ))}
-        </s-table-body>
-      </s-table>
+      <s-stack gap="base">
+        <CsvDownload href="/app/suppliers/csv" />
+        <s-table>
+          <s-table-header-row>
+            <s-table-header listSlot="primary">Supplier</s-table-header>
+            <s-table-header listSlot="secondary">Email</s-table-header>
+            <s-table-header listSlot="labeled">Lead time</s-table-header>
+            <s-table-header listSlot="labeled">In Shopify as</s-table-header>
+            <s-table-header listSlot="inline">Edit</s-table-header>
+          </s-table-header-row>
+          <s-table-body>
+            {suppliers.map((supplier) => (
+              <s-table-row key={supplier.id}>
+                <s-table-cell>
+                  <s-stack gap="small-200">
+                    <s-text>{supplier.name}</s-text>
+                    {supplier.alsoWrittenAs.length > 0 ? (
+                      <s-text color="subdued">
+                        {`Also written as ${supplier.alsoWrittenAs.join(", ")}`}
+                      </s-text>
+                    ) : null}
+                  </s-stack>
+                </s-table-cell>
+                <s-table-cell>
+                  {supplier.email ?? (
+                    <s-badge tone="warning">Missing email</s-badge>
+                  )}
+                </s-table-cell>
+                <s-table-cell>
+                  {supplier.leadTimeDays === null
+                    ? "—"
+                    : supplier.leadTimeDays === 1
+                      ? "1 day"
+                      : `${supplier.leadTimeDays} days`}
+                </s-table-cell>
+                <s-table-cell>
+                  <Sources sources={supplier.sources} incomplete={incomplete} />
+                </s-table-cell>
+                <s-table-cell>
+                  <s-link href={`/app/suppliers/${supplier.id}`}>Edit</s-link>
+                </s-table-cell>
+              </s-table-row>
+            ))}
+          </s-table-body>
+        </s-table>
+      </s-stack>
     </s-section>
   );
 }

@@ -57,6 +57,18 @@ line items (acceptedQuantity, rejectedQuantity, unreceivedQuantity), orders (qua
 | `/app/suppliers/:id` | Edit one supplier's name, email and lead time | `app/lib/suppliers-page.ts` |
 | `/app/suppliers/:id/items` | The items bought from one supplier: pack size, supplier SKU and a lead time of its own per item | `app/lib/supplier-items-page.ts` |
 | `/app/invoices` | Upload a supplier invoice against a purchase order; the uploaded invoices with their status | `app/lib/invoice-file.ts` (type and size checks), `app/lib/invoices-page.ts` (form handling, list rows), `app/lib/upload.ts` (body size limit) |
+| `/app/purchase-orders/csv`, `/app/suppliers/csv`, `/app/invoices/csv` | CSV downloads of the three lists (no page; the list pages fetch them) | `app/lib/csv.ts` (quoting, formula escaping, the response), `app/lib/list-csv.ts` (columns and loading) |
+
+**CSV downloads** (product principle 2). Each list page has a download button for the whole list, not only
+the page on screen: purchase orders one row per line with ordered, accepted, rejected, in transit, not shipped
+and extra received; saved suppliers with email, lead time and other spellings; invoices with status and the
+values read from them. Money is a decimal string without the currency code (a separate column has it), dates
+are YYYY-MM-DD. Files are UTF-8 with a byte order mark and CRLF line ends. Text that starts with `=`, `+`, `-`,
+`@`, a tab or a carriage return gets a leading `'` so a spreadsheet doesn't run it as a formula; plain numbers
+such as `-2.50` are left as numbers. The button fetches the file (App Bridge adds the session token to the
+app's own fetch requests, a link navigation would not carry it) and saves the response. The purchase order
+download reads every order's shipments, so it stops with a message past 500 orders rather than send an
+incomplete file; the invoice download takes the newest 10,000.
 
 **Home.** The home page reads the saved suppliers and looks for open purchase orders side by side. An order
 is open when it is placed and a line that can be matched to shipments still has units to come; rejected units

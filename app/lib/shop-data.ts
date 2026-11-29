@@ -59,6 +59,9 @@ const MAX_DOMAIN_LENGTH = 255;
 const INVENTORY_ITEM_GID = /^gid:\/\/shopify\/InventoryItem\/\d+$/;
 const PURCHASE_ORDER_GID = /^gid:\/\/shopify\/InventoryPurchaseOrder\/\d+$/;
 const INVOICES_LISTED = 200;
+/** The CSV download's cap: far beyond a small store's invoices, but a bound on one read. */
+export const MAX_INVOICES_EXPORTED = 10_000;
+
 const MAX_INVOICE_LINES = 300;
 const MAX_DECISION_NOTE = 1000;
 
@@ -892,6 +895,15 @@ export function shopData(
         where: { shopId },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: INVOICES_LISTED,
+      });
+    },
+
+    /** Every invoice for the CSV download, newest first, at most MAX_INVOICES_EXPORTED. */
+    listForExport() {
+      return db.invoice.findMany({
+        where: { shopId },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: MAX_INVOICES_EXPORTED,
       });
     },
 
