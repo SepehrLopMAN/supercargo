@@ -275,6 +275,8 @@ export interface ReviewRow {
   order: {
     title: string;
     sku: string | null;
+    /** The Shopify inventory item, where the unit cost is kept. */
+    inventoryItemId: string | null;
     ordered: number;
     accepted: number;
     unitCost: string | null;
@@ -444,6 +446,7 @@ export function buildReview(
         order: {
           title: itemTitle(m.orderLine.line.title, m.orderLine.line.variantTitle),
           sku: m.orderLine.line.sku,
+          inventoryItemId: m.orderLine.line.inventoryItemId,
           ordered: m.orderLine.ordered,
           accepted: m.orderLine.accepted,
           unitCost: m.orderLine.line.unitCost?.amount ?? null,

@@ -1,6 +1,7 @@
 // Inventory items: SKU, vendor, unit cost and stock per location.
 
 import type {
+  InventoryItemCostUpdateMutation,
   InventoryItemNamesQuery,
   InventoryItemsQuery,
 } from "../../types/admin.generated.d.ts";
@@ -214,4 +215,48 @@ export async function getInventoryItemNames(
     }
   }
   return items;
+}
+
+const INVENTORY_ITEM_COST_UPDATE = `#graphql
+  mutation InventoryItemCostUpdate($id: ID!, $input: InventoryItemInput!) {
+    inventoryItemUpdate(id: $id, input: $input) {
+      inventoryItem {
+        id
+        unitCost {
+          amount
+          currencyCode
+        }
+      }
+      userErrors {
+        field
+        message
+      }
+    }
+  }
+`;
+
+/**
+ * Sets an inventory item's unit cost, in the store's currency. Needs the `write_inventory`
+ * scope. Returns Shopify's message when it refuses the change (for example a deleted item),
+ * or null when the cost was saved.
+ */
+export async function updateUnitCost(
+  graphql: AdminGraphql,
+  inventoryItemId: string,
+  cost: string,
+  options: RunOptions = {},
+): Promise<string | null> {
+  uniqueItemIds([inventoryItemId]);
+  const data = await runQuery<InventoryItemCostUpdateMutation>(
+    graphql,
+    INVENTORY_ITEM_COST_UPDATE,
+    { id: inventoryItemId, input: { cost } },
+    options,
+  );
+  const result = data.inventoryItemUpdate;
+  if (!result) return "Shopify did not update the item";
+  if (result.userErrors.length > 0) {
+    return result.userErrors.map((e) => e.message).join("; ");
+  }
+  return result.inventoryItem ? null : "Shopify did not update the item";
 }

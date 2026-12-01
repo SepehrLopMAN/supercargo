@@ -42,8 +42,9 @@ npm run dev
   The app opens inside the admin: the title bar reads "Supercargo" and the page is headed "Needs attention".
 - **There is no install screen.** `shopify app dev` installs the development preview itself and logs the
   permissions it granted: `Access scopes auto-granted: read_inventory, read_inventory_purchase_orders,
-  read_inventory_shipments, read_inventory_transfers, read_locations, read_products`. That line is the check:
-  six scopes, all starting with `read_`. Stop and report if it lists anything else. Shopify's consent screen
+  read_inventory_shipments, read_inventory_transfers, read_locations, read_products, write_inventory`. That line
+  is the check: seven scopes, all `read_` except `write_inventory` (used only to update unit costs after an
+  invoice is approved). Stop and report if it lists anything else. Shopify's consent screen
   only appears for an install that does not come from the CLI.
 - Keep the terminal visible. It is the server log, and the checks refer to lines in it.
 - The CLI sets `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SHOPIFY_APP_URL` and `SCOPES` itself. No `.env` file is
@@ -247,15 +248,24 @@ bubble wrap disputed, open differences 0). Save Kestrel Supply with an email add
 |---|---|
 | Open the Home page before approving | "1 invoice is waiting for a check" (more if other invoices are not approved), with the file name linking to the review page, purchase order A, the upload day and "Ready to approve" ("Read the invoice" for an uploaded one, "Decide on the differences" for a read one) |
 | On the review page with a difference still open | The "Approve" section says how many are still open; there is no approve button |
-| With every difference decided | **Approve invoice** button, text "Nothing is changed in Shopify" |
-| "Unit costs to update in Shopify" | One row: Packing Tape, its SKU, A's cost and the accepted price (cost + 0.50). Nothing changes in the admin |
+| With every difference decided | **Approve invoice** button, text "Nothing is changed in Shopify: accepted prices are written as unit costs in a separate step after approval" |
+| "Unit costs to update in Shopify" | One row: Packing Tape, its SKU, A's cost and the accepted price (cost + 0.50), and "After you approve the invoice, you can write them to Shopify". Nothing changes in the admin |
 | "Dispute summary for the supplier" | Subject "Invoice for purchase order <A's name>: disputed lines"; the text lists "1. Jute Twine Roll (SKU …): Billed for 6, 3 accepted. Overbilled: …" with "3 still missing" under it, "2. Bubble Wrap Roll: Billed 5, but not on the order…" with "Not ordered", then "Amount in dispute: …" |
 | Press **Copy text** | "Copied"; pasting gives the subject, a blank line and the text |
 | Press **Send from your email** | The mail app opens a new message to Kestrel Supply's email with that subject and text. Without a saved email the "To" field is empty and the page says so |
 | Press **Approve invoice** | Banner "The invoice is approved"; the section reads "Approved on <today>…"; the decision buttons and the values form are read-only; the Invoices page shows "Approved" and no delete button; Home no longer lists it |
 | Prisma Studio | `Invoice.approvedBy` is `user:<your staff id>`; `AuditEntry` has `invoice.approve` with the summary (accepted 1, disputed 2, amount in dispute, the cost change) |
 
-Not built yet: writing the accepted unit cost to Shopify. The list above is for updating costs by hand.
+### Update unit costs
+Continue with the approved invoice above.
+
+| Do | Expected |
+|---|---|
+| Open the review page | Section "Update unit costs in Shopify": Packing Tape, "Cost in Shopify now" (its current cost), "New cost" (the accepted price), "Will update", and the button **Update 1 cost in Shopify** |
+| Press it | Banner "Updated 1 unit cost in Shopify."; the section reads "The accepted prices were written to Shopify as unit costs on <today>" |
+| Shopify admin → Products → Packing Tape → Cost per item | The accepted price |
+| Prisma Studio | `Invoice.costsUpdatedAt` is set; `AuditEntry` has `invoice.update_costs` with Packing Tape under `updated` (from the old cost to the new one) |
+| Approve another invoice whose accepted price equals the item's cost now | The row says "Shopify already has this cost" and the button reads **Mark as done**; pressing it writes nothing |
 
 Retention can't be waited for by hand. To see it, set one invoice's `status` to `approved` and its
 `approvedAt` to a date more than 30 days ago in Prisma Studio, then reload the Invoices page: the row stays,

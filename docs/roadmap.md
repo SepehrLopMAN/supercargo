@@ -35,8 +35,8 @@ These apply to every milestone. A change that breaks one needs a decision record
    implementation, never required (decision 0003).
 4. Review screen: differences per line, a decision per flag, approve.
 5. Approve: audit entry, dispute summary for the supplier (copy and `mailto:`), accepted price changes listed
-   as unit costs to update. Writing those costs to Shopify (the `write_inventory` scope, approved on a screen
-   that shows each change) is the remaining step.
+   as unit costs to update, then written to Shopify (the `write_inventory` scope) after a confirmation that
+   shows each change against Shopify's current cost.
 6. Accuracy harness: synthetic invoices with known answers; reports line accuracy per reader.
 
 ## M3 · Reorder

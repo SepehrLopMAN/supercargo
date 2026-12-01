@@ -1176,6 +1176,38 @@ export function shopData(
       });
     },
 
+    /**
+     * Records writing an approved invoice's accepted prices to Shopify as unit costs: what was
+     * updated, skipped and refused. `complete` stamps `costsUpdatedAt`, which ends the step; an
+     * attempt with refusals is still audited and can be retried.
+     */
+    async recordCostUpdate(
+      id: string,
+      summary: Prisma.InputJsonValue,
+      complete: boolean,
+      now: Date = new Date(),
+    ): Promise<Invoice> {
+      return write("The cost update could not be recorded", async (tx) => {
+        const before = await requireInvoice(tx, id);
+        if (before.status !== "approved") {
+          throw new ValidationError("status", "Approve the invoice before updating costs");
+        }
+        if (before.costsUpdatedAt) {
+          throw new ValidationError("status", "The costs from this invoice were already updated");
+        }
+        const invoice = complete
+          ? await tx.invoice.update({ where: { id, shopId }, data: { costsUpdatedAt: now } })
+          : before;
+        await writeAudit(tx, {
+          action: "invoice.update_costs",
+          entityType: "Invoice",
+          entityId: id,
+          after: { complete, at: now.toISOString(), summary },
+        });
+        return invoice;
+      });
+    },
+
     /** Invoices not approved yet, oldest first, for the home page; at most `limit`. */
     async listWaiting(limit: number) {
       const where = { shopId, status: { in: ["uploaded", "read", "reviewed"] } };

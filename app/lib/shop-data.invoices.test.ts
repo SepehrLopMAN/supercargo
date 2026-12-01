@@ -654,6 +654,49 @@ describe("invoices.approve", () => {
   });
 });
 
+describe("invoices.recordCostUpdate", () => {
+  const summary = { accepted: 1, disputed: 0, amountInDispute: "0", currency: "EUR", costChanges: [] };
+  const costs = { updated: [{ item: "Jar", sku: "JAR", from: "1.20", to: "1.25" }], skipped: [], failed: [] };
+
+  async function approvedInvoice(data: ShopData) {
+    const invoice = await upload(data);
+    await data.invoices.saveValues(
+      invoice.id,
+      { header: HEADER, lines: [readLine("Jar", "10")] },
+      "invoice.read",
+    );
+    await data.invoices.approve(invoice.id, summary);
+    return invoice;
+  }
+
+  test("audits every attempt and stamps the invoice only when it is complete", async () => {
+    const data = await newShop();
+    const invoice = await approvedInvoice(data);
+    const failed = { updated: [], skipped: [], failed: [{ item: "Jar", sku: "JAR", reason: "Refused" }] };
+    const partial = await data.invoices.recordCostUpdate(invoice.id, failed, false);
+    assert.equal(partial.costsUpdatedAt, null);
+    const at = new Date("2026-12-02T10:00:00Z");
+    const done = await data.invoices.recordCostUpdate(invoice.id, costs, true, at);
+    assert.equal(done.costsUpdatedAt?.toISOString(), at.toISOString());
+    const entries = (await data.audit.list({ entityId: invoice.id })).filter(
+      (e) => e.action === "invoice.update_costs",
+    );
+    assert.equal(entries.length, 2);
+    assert.ok(entries.some((e) => JSON.stringify(e.after) === JSON.stringify({ complete: true, at: at.toISOString(), summary: costs })));
+    await assert.rejects(data.invoices.recordCostUpdate(invoice.id, costs, true), /already updated/);
+  });
+
+  test("refuses an invoice that is not approved, and another shop's invoice", async () => {
+    const data = await newShop();
+    const other = await newShop();
+    const draft = await upload(data);
+    await assert.rejects(data.invoices.recordCostUpdate(draft.id, costs, true), /Approve the invoice/);
+    const invoice = await approvedInvoice(data);
+    await assert.rejects(other.invoices.recordCostUpdate(invoice.id, costs, true), NotFoundError);
+    assert.deepEqual(await other.audit.list(), []);
+  });
+});
+
 describe("invoices.listWaiting", () => {
   test("lists this shop's invoices not approved yet, oldest first, with the full count", async () => {
     const data = await newShop();

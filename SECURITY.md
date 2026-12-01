@@ -6,15 +6,14 @@ Please report vulnerabilities privately to the repository owner. Don't open a pu
 ## How the app handles data
 - **Authentication:** Shopify session tokens and OAuth through `@shopify/shopify-app-react-router`. Webhooks
   are HMAC-verified with `authenticate.webhook`.
-- **Scopes:** least privilege, read-only by default (`shopify.app.toml`). The only planned write is an item's
-  unit cost after the merchant approves it.
+- **Scopes:** least privilege (`shopify.app.toml`): read scopes plus `write_inventory`, used for one thing only,
+  an item's unit cost, after the merchant approves an invoice and confirms each change. Every write is audited.
 - **Isolation:** every table we own carries `shopId`, and every query filters by it.
-- **Customer data:** none stored. Order data is read only as aggregated sales counts for reorder suggestions.
-- **Invoices:** uploaded files are processed for the check and kept only as long as the merchant needs them.
-  Retention and deletion are handled by the compliance webhooks (`shop/redact`) and on uninstall.
-- **Supplier links:** a random token per link; only its hash is stored; links open one purchase order and expire.
-- **AI:** the Claude API receives only the document being checked. Its output is schema-validated and never
-  executed or trusted for arithmetic.
+- **Customer data:** none read or stored. The app has no order scope; reorder suggestions use a sales file the
+  merchant uploads, which is read for that request only and not kept.
+- **Invoices:** files are read inside the app (CSV/XLSX parsing, the PDF text layer, Tesseract OCR from npm
+  packages); nothing is sent to an outside service. A file is deleted 30 days after its invoice is approved, and
+  everything is removed by the compliance webhooks (`shop/redact`) and on uninstall.
 - **Secrets:** environment variables only, never in the repository. `.env` is git-ignored.
 
 ## Supply chain

@@ -186,7 +186,15 @@ describe("approveInvoice", () => {
       disputed: 2,
       amountInDispute: "6.2",
       currency: "EUR",
-      costChanges: [{ item: "Amber Glass Jar · 250 ml", sku: "JAR-250", from: "1.2", to: "1.25" }],
+      costChanges: [
+        {
+          item: "Amber Glass Jar · 250 ml",
+          sku: "JAR-250",
+          inventoryItemId: "gid://shopify/InventoryItem/1",
+          from: "1.2",
+          to: "1.25",
+        },
+      ],
     };
     assert.deepEqual(result, { ok: true, summary: expected });
     assert.deepEqual(approvals, [expected]);

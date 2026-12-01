@@ -16,7 +16,7 @@ import {
   toMoney,
 } from "./client.ts";
 import type { AdminGraphql } from "./client.ts";
-import { getInventoryItemNames, getInventoryItems } from "./inventory.ts";
+import { getInventoryItemNames, getInventoryItems, updateUnitCost } from "./inventory.ts";
 import {
   listPurchaseOrderSupplierNames,
   getPurchaseOrders,
@@ -28,7 +28,7 @@ import {
   receivedByInventoryItem,
 } from "./shipments.ts";
 import type { Shipment } from "./shipments.ts";
-import { getShopName } from "./shop.ts";
+import { getShopCurrency, getShopName } from "./shop.ts";
 import { listVariantsByVendor, vendorSearchTerm } from "./variants.ts";
 import { listProductVendors } from "./vendors.ts";
 
@@ -49,7 +49,7 @@ function fakeGraphql(replies: Record<string, Reply[]>) {
     Object.entries(replies).map(([name, list]) => [name, [...list]]),
   );
   const graphql: AdminGraphql = async (query, options) => {
-    const operation = /query (\w+)/.exec(query)?.[1] ?? "";
+    const operation = /(?:query|mutation) (\w+)/.exec(query)?.[1] ?? "";
     const call = { operation, variables: options?.variables ?? {} };
     calls.push(call);
     const next = queues.get(operation)?.shift();
@@ -1222,5 +1222,64 @@ describe("getInventoryItemNames", () => {
       getInventoryItemNames(graphql, ["gid://shopify/Product/1"], noSleep),
       ShopifyResponseError,
     );
+  });
+});
+
+describe("updateUnitCost", () => {
+  const ITEM = "gid://shopify/InventoryItem/1";
+  const saved = {
+    data: {
+      inventoryItemUpdate: {
+        inventoryItem: { id: ITEM, unitCost: { amount: "1.25", currencyCode: "EUR" } },
+        userErrors: [],
+      },
+    },
+  };
+
+  test("sends the cost for the item and returns null when Shopify saves it", async () => {
+    const { graphql, calls } = fakeGraphql({ InventoryItemCostUpdate: [saved] });
+    assert.equal(await updateUnitCost(graphql, ITEM, "1.25"), null);
+    assert.deepEqual(calls, [
+      { operation: "InventoryItemCostUpdate", variables: { id: ITEM, input: { cost: "1.25" } } },
+    ]);
+  });
+
+  test("returns Shopify's message when it refuses the change", async () => {
+    const { graphql } = fakeGraphql({
+      InventoryItemCostUpdate: [
+        {
+          data: {
+            inventoryItemUpdate: {
+              inventoryItem: null,
+              userErrors: [{ field: ["id"], message: "Inventory item does not exist" }],
+            },
+          },
+        },
+      ],
+    });
+    assert.equal(await updateUnitCost(graphql, ITEM, "1.25"), "Inventory item does not exist");
+  });
+
+  test("passes a missing permission on as an access error, and refuses a wrong ID", async () => {
+    const { graphql } = fakeGraphql({
+      InventoryItemCostUpdate: [
+        { errors: [{ message: "Access denied", extensions: { code: "ACCESS_DENIED" } }] },
+      ],
+    });
+    await assert.rejects(updateUnitCost(graphql, ITEM, "1.25"), ShopifyAccessError);
+    await assert.rejects(
+      updateUnitCost(graphql, "gid://shopify/Product/1", "1.25"),
+      ShopifyResponseError,
+    );
+  });
+});
+
+describe("getShopCurrency", () => {
+  test("returns the store currency and refuses a missing one", async () => {
+    const { graphql } = fakeGraphql({
+      ShopCurrency: [{ data: { shop: { currencyCode: "EUR" } } }, { data: { shop: {} } }],
+    });
+    assert.equal(await getShopCurrency(graphql), "EUR");
+    await assert.rejects(getShopCurrency(graphql), ShopifyResponseError);
   });
 });

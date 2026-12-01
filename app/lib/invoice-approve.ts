@@ -88,6 +88,8 @@ export async function approveInvoice(
 export type CostChange = {
   item: string;
   sku: string | null;
+  /** Where Shopify keeps the item's unit cost; null for an order line without one. */
+  inventoryItemId: string | null;
   /** The unit cost on the purchase order. */
   from: string;
   /** The unit price the invoice bills, which the merchant accepted. */
@@ -119,6 +121,7 @@ export function acceptedCostChanges(review: Review): CostChange[] {
       changes.push({
         item: row.order.title,
         sku: row.order.sku,
+        inventoryItemId: row.order.inventoryItemId,
         from: prices.ordered,
         to: prices.invoiced,
       });

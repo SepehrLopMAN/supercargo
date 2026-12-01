@@ -147,6 +147,8 @@ model Invoice {
   approvedAt        DateTime?
   // Who approved it, as the audit log's actor ("user:<Shopify user id>").
   approvedBy        String?
+  // When the accepted prices were written to Shopify as unit costs (after approval).
+  costsUpdatedAt    DateTime?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 

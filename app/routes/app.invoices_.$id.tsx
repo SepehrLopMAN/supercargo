@@ -16,6 +16,8 @@ import { useState } from "react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { approveInvoice, closingView, supplierEmailFor } from "../lib/invoice-approve";
 import type { ClosingView } from "../lib/invoice-approve";
+import { costUpdatePlan, stateNote, updateCosts } from "../lib/cost-update";
+import type { CostReads, CostUpdatePlan } from "../lib/cost-update";
 import { localInvoiceReader } from "../lib/invoice-reader";
 import {
   decideOnFlag,
@@ -38,7 +40,9 @@ import { formatMoney } from "../lib/money";
 import { NotFoundError, ValidationError } from "../lib/shop-data";
 import type { ShopData } from "../lib/shop-data";
 import { getPurchaseOrders } from "../lib/shopify/purchase-orders";
-import { ShopifyApiError } from "../lib/shopify/client";
+import { ShopifyAccessError, ShopifyApiError } from "../lib/shopify/client";
+import { getInventoryItems, updateUnitCost } from "../lib/shopify/inventory";
+import { getShopCurrency } from "../lib/shopify/shop";
 import type { AdminGraphql } from "../lib/shopify/client";
 import { listShipmentsForPurchaseOrder } from "../lib/shopify/shipments";
 import { authenticateShop, logLoadFailure } from "../shop.server";
@@ -61,6 +65,27 @@ function sources(shopData: ShopData, graphql: AdminGraphql): ReviewSources {
     },
   };
 }
+
+function costReads(graphql: AdminGraphql): CostReads {
+  return {
+    unitCosts: async (ids) => {
+      const items = await getInventoryItems(graphql, ids);
+      return new Map([...items].map(([id, item]) => [id, item.unitCost]));
+    },
+    shopCurrency: () => getShopCurrency(graphql),
+  };
+}
+
+const NEEDS_WRITE_PERMISSION =
+  "The app needs your permission to update item costs. Open the app again from your Shopify admin and approve the permission it asks for.";
+
+/** The cost step of the page: before approval, the confirmation, done, or why it can't load. */
+type CostStep =
+  | { state: "none" }
+  | { state: "after_approval" }
+  | { state: "confirm"; plan: CostUpdatePlan }
+  | { state: "done"; on: string }
+  | { state: "problem"; message: string };
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { data: shopData, graphql } = await authenticateShop(request);
@@ -86,6 +111,33 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
         : null;
     closing = closingView(input, email);
   }
+  let costs: CostStep = { state: "none" };
+  if (closing && closing.costChanges.length > 0) {
+    if (invoice.status !== "approved") {
+      costs = { state: "after_approval" };
+    } else if (invoice.costsUpdatedAt) {
+      costs = { state: "done", on: invoice.costsUpdatedAt.toISOString().slice(0, 10) };
+    } else {
+      try {
+        const plan = await costUpdatePlan(
+          invoice,
+          sources(shopData, graphql),
+          costReads(graphql),
+        );
+        costs = plan
+          ? { state: "confirm", plan }
+          : { state: "problem", message: "The purchase order no longer exists in Shopify." };
+      } catch (error) {
+        if (!(error instanceof ShopifyApiError)) throw error;
+        logLoadFailure(`unit costs for invoice ${invoice.id}`, error);
+        costs = {
+          state: "problem",
+          message:
+            "Shopify could not be reached to read the current costs. Reload the page in a minute.",
+        };
+      }
+    }
+  }
   return {
     invoice: {
       id: invoice.id,
@@ -97,10 +149,12 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     },
     page,
     closing,
+    costs,
   };
 };
 
-// Four forms post here, told apart by `intent`: "read", "save", "decide" and "approve".
+// Five forms post here, told apart by `intent`: "read", "save", "decide", "approve" and
+// "update-costs".
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const { data: shopData, graphql } = await authenticateShop(request);
   const id = params.id;
@@ -163,6 +217,26 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
         { status: 400 },
       );
     }
+    if (intent === "update-costs") {
+      const result = await updateCosts(
+        shopData.invoices,
+        id,
+        src,
+        costReads(graphql),
+        (itemId, cost) => updateUnitCost(graphql, itemId, cost),
+      );
+      if (result.ok) {
+        return {
+          kind: "costs" as const,
+          ok: true as const,
+          updated: result.summary.updated.length,
+        };
+      }
+      return data(
+        { kind: "other" as const, ok: false as const, error: result.error },
+        { status: 400 },
+      );
+    }
     return data(
       { kind: "other" as const, ok: false as const, error: "Unknown action" },
       { status: 400 },
@@ -177,6 +251,13 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
             "The invoice file is no longer stored. Enter the invoice by hand below.",
         },
         { status: 404 },
+      );
+    }
+    if (error instanceof ShopifyAccessError && intent === "update-costs") {
+      logLoadFailure(`unit cost update for invoice ${id}`, error);
+      return data(
+        { kind: "other" as const, ok: false as const, error: NEEDS_WRITE_PERMISSION },
+        { status: 403 },
       );
     }
     if (error instanceof ShopifyApiError) {
@@ -433,10 +514,12 @@ function CopyButton({ text }: { text: string }) {
 
 function Closing({
   closing,
+  costs,
   approvedOn,
   currency,
 }: {
   closing: ClosingView;
+  costs: CostStep;
   approvedOn: string | null;
   currency: string;
 }) {
@@ -462,7 +545,9 @@ function Closing({
             <s-stack gap="base">
               <s-paragraph>
                 Every difference has a decision. Approving locks the invoice
-                and records who approved it. Nothing is changed in Shopify.
+                and records who approved it. Nothing is changed in Shopify:
+                accepted prices are written as unit costs in a separate step
+                after approval.
               </s-paragraph>
               <input type="hidden" name="intent" value="approve" />
               <s-button type="submit" variant="primary" loading={approving}>
@@ -473,34 +558,7 @@ function Closing({
         )}
       </s-section>
 
-      {closing.costChanges.length > 0 ? (
-        <s-section heading="Unit costs to update in Shopify">
-          <s-stack gap="base">
-            <s-paragraph>
-              You accepted these prices. The app does not change costs in
-              Shopify: update each item&apos;s cost on its product page.
-            </s-paragraph>
-            <s-table>
-              <s-table-header-row>
-                <s-table-header listSlot="primary">Item</s-table-header>
-                <s-table-header listSlot="secondary">SKU</s-table-header>
-                <s-table-header listSlot="labeled">Cost on the order</s-table-header>
-                <s-table-header listSlot="labeled">Accepted price</s-table-header>
-              </s-table-header-row>
-              <s-table-body>
-                {closing.costChanges.map((change) => (
-                  <s-table-row key={`${change.item}:${change.sku ?? ""}:${change.to}`}>
-                    <s-table-cell>{change.item}</s-table-cell>
-                    <s-table-cell>{change.sku ?? "–"}</s-table-cell>
-                    <s-table-cell>{money(change.from, currency)}</s-table-cell>
-                    <s-table-cell>{money(change.to, currency)}</s-table-cell>
-                  </s-table-row>
-                ))}
-              </s-table-body>
-            </s-table>
-          </s-stack>
-        </s-section>
-      ) : null}
+      <CostSection costs={costs} closing={closing} currency={currency} />
 
       {closing.dispute ? (
         <s-section heading="Dispute summary for the supplier">
@@ -530,8 +588,112 @@ function Closing({
   );
 }
 
+function CostSection({
+  costs,
+  closing,
+  currency,
+}: {
+  costs: CostStep;
+  closing: ClosingView;
+  currency: string;
+}) {
+  const navigation = useNavigation();
+  const updating =
+    navigation.state === "submitting" &&
+    navigation.formData?.get("intent") === "update-costs";
+  if (costs.state === "none") return null;
+  if (costs.state === "done") {
+    return (
+      <s-section heading="Unit costs">
+        <s-paragraph>
+          {`The accepted prices were written to Shopify as unit costs on ${costs.on}. The audit log lists each change.`}
+        </s-paragraph>
+      </s-section>
+    );
+  }
+  if (costs.state === "problem") {
+    return (
+      <s-section heading="Unit costs to update in Shopify">
+        <s-banner tone="warning">{costs.message}</s-banner>
+      </s-section>
+    );
+  }
+  if (costs.state === "after_approval") {
+    return (
+      <s-section heading="Unit costs to update in Shopify">
+        <s-stack gap="base">
+          <s-paragraph>
+            You accepted these prices. After you approve the invoice, you can
+            write them to Shopify as unit costs in one step.
+          </s-paragraph>
+          <s-table>
+            <s-table-header-row>
+              <s-table-header listSlot="primary">Item</s-table-header>
+              <s-table-header listSlot="secondary">SKU</s-table-header>
+              <s-table-header listSlot="labeled">Cost on the order</s-table-header>
+              <s-table-header listSlot="labeled">Accepted price</s-table-header>
+            </s-table-header-row>
+            <s-table-body>
+              {closing.costChanges.map((change) => (
+                <s-table-row key={`${change.item}:${change.sku ?? ""}:${change.to}`}>
+                  <s-table-cell>{change.item}</s-table-cell>
+                  <s-table-cell>{change.sku ?? "–"}</s-table-cell>
+                  <s-table-cell>{money(change.from, currency)}</s-table-cell>
+                  <s-table-cell>{money(change.to, currency)}</s-table-cell>
+                </s-table-row>
+              ))}
+            </s-table-body>
+          </s-table>
+        </s-stack>
+      </s-section>
+    );
+  }
+  const { plan } = costs;
+  return (
+    <s-section heading="Update unit costs in Shopify">
+      <s-stack gap="base">
+        <s-paragraph>
+          {plan.toWrite > 0
+            ? `These are the changes to your Shopify unit costs. Only the rows marked "Will update" are changed (${plan.toWrite}).`
+            : "Nothing needs to change in Shopify: every row below is already set or has to be handled by hand."}
+        </s-paragraph>
+        <s-table>
+          <s-table-header-row>
+            <s-table-header listSlot="primary">Item</s-table-header>
+            <s-table-header listSlot="secondary">SKU</s-table-header>
+            <s-table-header listSlot="labeled">Cost in Shopify now</s-table-header>
+            <s-table-header listSlot="labeled">New cost</s-table-header>
+            <s-table-header listSlot="labeled">What happens</s-table-header>
+          </s-table-header-row>
+          <s-table-body>
+            {plan.rows.map((row) => (
+              <s-table-row key={`${row.inventoryItemId ?? row.item}:${row.to}`}>
+                <s-table-cell>{row.item}</s-table-cell>
+                <s-table-cell>{row.sku ?? "–"}</s-table-cell>
+                <s-table-cell>
+                  {row.current === null ? "Not set" : money(row.current, plan.shopCurrency)}
+                </s-table-cell>
+                <s-table-cell>{money(row.to, currency)}</s-table-cell>
+                <s-table-cell>{stateNote(row.state) ?? "Will update"}</s-table-cell>
+              </s-table-row>
+            ))}
+          </s-table-body>
+        </s-table>
+        <Form method="post">
+          <input type="hidden" name="intent" value="update-costs" />
+          <s-button type="submit" variant="primary" loading={updating}>
+            {plan.toWrite > 0
+              ? `Update ${plan.toWrite} ${plan.toWrite === 1 ? "cost" : "costs"} in Shopify`
+              : "Mark as done"}
+          </s-button>
+        </Form>
+      </s-stack>
+    </s-section>
+  );
+}
+
 export default function InvoiceReview() {
-  const { invoice, page, closing } = useLoaderData<typeof loader>();
+  const { invoice, page, closing, costs } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
   const navigation = useNavigation();
   const reading =
@@ -554,6 +716,13 @@ export default function InvoiceReview() {
       {otherError ? <s-banner tone="critical">{otherError}</s-banner> : null}
       {result?.kind === "approve" && result.ok ? (
         <s-banner tone="success">The invoice is approved.</s-banner>
+      ) : null}
+      {result?.kind === "costs" && result.ok ? (
+        <s-banner tone="success">
+          {result.updated === 0
+            ? "Nothing needed to change in Shopify."
+            : `Updated ${result.updated} unit ${result.updated === 1 ? "cost" : "costs"} in Shopify.`}
+        </s-banner>
       ) : null}
       {result?.kind === "read" && result.ok ? (
         <s-banner tone={result.warnings.length > 0 ? "warning" : "success"}>
@@ -730,6 +899,7 @@ export default function InvoiceReview() {
           {closing ? (
             <Closing
               closing={closing}
+              costs={costs}
               approvedOn={invoice.approvedOn}
               currency={page.review.currency}
             />

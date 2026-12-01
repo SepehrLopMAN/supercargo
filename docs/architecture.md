@@ -191,8 +191,17 @@ when no difference is open (a decision on numbers that changed since no longer c
 `approved`, `approvedAt` and `approvedBy` (the audit actor) in one transaction with an `invoice.approve` audit
 entry that holds the summary: accepted and disputed counts, the amount in dispute and the accepted price changes.
 An approved invoice can't be corrected, decided on or deleted, and its file's 30-day retention starts. The page
-lists the accepted price changes as unit costs to update in Shopify by hand; the app writes nothing to Shopify
-yet. With any disputed difference it shows a ready-to-send message for the supplier (each disputed line with its
+lists the accepted price changes as unit costs to update.
+
+**Update unit costs** (`app/lib/cost-update.ts`). After approval, a separate confirmation lists each accepted
+price next to the item's cost in Shopify now, and what will happen to it: update, already set, item deleted,
+another currency than the store, or two lines with different prices for one item (the last three are left for
+the merchant). Only after **Update costs in Shopify** does the app call `inventoryItemUpdate` (scope
+`write_inventory`, the app's only write), one item at a time. Every attempt is written to the audit log
+(`invoice.update_costs`, with what was updated, skipped and refused); `Invoice.costsUpdatedAt` is set only when
+nothing was refused, so a failed item can be retried and an item already updated is not written twice.
+
+**Dispute summary.** With any disputed difference it shows a ready-to-send message for the supplier (each disputed line with its
 numbers and note, then the amount in dispute), a copy button and a `mailto:` link addressed to the saved
 supplier whose name or other spelling matches the order's supplier. No email is sent by the app. The body is
 left out of the link above 1,800 characters, and the page asks the merchant to paste the copied text.
