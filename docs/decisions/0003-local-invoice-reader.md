@@ -32,7 +32,7 @@ an optional later implementation of that interface, never a requirement.
 
 ## Consequences
 - Layout reading is heuristic: tables are found by their header labels in common spellings, rows by
-  position. Unusual layouts fall back to manual entry. The accuracy harness (#59) measures this on synthetic
+  position. Unusual layouts fall back to manual entry. The accuracy harness measures this on synthetic
   invoices.
 - OCR is English only for now; other languages need their data package added.
 - `@napi-rs/canvas` is a native module with prebuilt binaries for common platforms; the hosting platform

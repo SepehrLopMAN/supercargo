@@ -8,8 +8,7 @@ The checks themselves are issues with the `store-test` label. Each one lists wha
 result is. This guide covers what they share: starting the app, the test data, the results to expect, where to
 look when something fails, and how to report.
 
-The first run was made in November 2026 on a development store (issues #27 to #32). What it corrected is
-written into this guide; where an old issue and this guide disagree, the guide is right.
+The first run was made in November 2026 on a development store; what it corrected is written into this guide.
 
 ## What is already checked without a store
 - `npm run check` and `npm run build`.
@@ -18,7 +17,7 @@ written into this guide; where an old issue and this guide disagree, the guide i
 - Each webhook route answers 400 to a request without a signature and 401 to one with a wrong signature.
 - The invoice reader (`app/lib/invoice-reader/`) reads the same synthetic invoice from CSV (comma and
   semicolon with decimal commas), XLSX, a PDF with a text layer, a scanned PDF, PNG and JPEG, with every
-  network call blocked during the tests. It has no page yet; the review screen (#57) will show its output.
+  network call blocked during the tests.
 - Reader accuracy: `npm run invoice:accuracy` reads 15 synthetic invoices (CSV, XLSX, text PDFs in several
   layouts, photos, scans, plus low-resolution, heavily compressed and crooked images) and reports per field and
   per line how many values were found, correct, wrong or missing, the time per invoice and the cost (0 for the
