@@ -27,14 +27,14 @@
     "node": ">=22.13"
   },
   "dependencies": {
-    "@napi-rs/canvas": "1.1.0",
+    "@napi-rs/canvas": "1.1.1",
     "@prisma/client": "^6.16.3",
     "@react-router/dev": "7.18.2",
     "@react-router/fs-routes": "7.18.2",
     "@react-router/node": "7.18.2",
     "@react-router/serve": "7.18.2",
     "@shopify/app-bridge-react": "^4.2.4",
-    "@shopify/shopify-app-react-router": "^4.0.0",
+    "@shopify/shopify-app-react-router": "^4.0.3",
     "@shopify/shopify-app-session-storage-prisma": "^11.0.0",
     "@tesseract.js-data/eng": "1.0.0",
     "fflate": "0.8.3",
@@ -65,7 +65,7 @@
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
     "graphql-config": "^5.1.1",
-    "prettier": "^3.6.2",
+    "prettier": "^3.10.1",
     "typescript": "^5.9.3",
     "vite": "^8.3.5"
   },
