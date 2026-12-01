@@ -57,6 +57,7 @@ line items (acceptedQuantity, rejectedQuantity, unreceivedQuantity), orders (qua
 | `/app/suppliers/:id` | Edit one supplier's name, email and lead time | `app/lib/suppliers-page.ts` |
 | `/app/suppliers/:id/items` | The items bought from one supplier: pack size, supplier SKU and a lead time of its own per item | `app/lib/supplier-items-page.ts` |
 | `/app/invoices` | Upload a supplier invoice against a purchase order; the uploaded invoices with their status | `app/lib/invoice-file.ts` (type and size checks), `app/lib/invoices-page.ts` (form handling, list rows), `app/lib/upload.ts` (body size limit) |
+| `/app/reorder` | Items to reorder from a sales file the merchant uploads, grouped by saved supplier, then product vendor, then "No supplier"; the numbers behind each suggestion; editable quantities; a CSV per supplier made in the browser | `app/lib/sales-csv.ts` (units per SKU), `app/lib/reorder-page.ts` (suggestion lines, groups, quantity check, CSV), `app/lib/reorder-load.ts` (form checks, which items, stock and on order) |
 | `/app/purchase-orders/csv`, `/app/suppliers/csv`, `/app/invoices/csv` | CSV downloads of the three lists (no page; the list pages fetch them) | `app/lib/csv.ts` (quoting, formula escaping, the response), `app/lib/list-csv.ts` (columns and loading) |
 
 **CSV downloads** (product principle 2). Each list page has a download button for the whole list, not only
@@ -324,7 +325,7 @@ Shopify without approval, even on a perfect match.
 expiry) → email with the link → supplier confirms, confirms with changes, or declines, with an ETA.
 States: Sent → Opened → Confirmed | Changed | Declined; Sent → Overdue (3 days); Sent → Expired (30 days).
 
-**Reorder.** Load stock per location, incoming, open PO quantities and 90 days of sales → per item:
+**Reorder.** Load stock per location, incoming, open PO quantities and the sales from the merchant's file (see `docs/decisions/0004-reorder-sales-from-a-file.md`) → per item:
 `suggested = ceil(dailySales × (leadTime + coverDays) − (onHand + incoming + onOrder))`, rounded up to the pack
 size, never below 0 → grouped by supplier → merchant edits → CSV export for Shopify's PO import. No AI:
 arithmetic is cheaper, explainable and testable.

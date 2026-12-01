@@ -357,6 +357,20 @@ describe("suppliers", () => {
 });
 
 describe("supplier items", () => {
+  test("listAll returns this shop's links with their supplier, never another shop's", async () => {
+    const data = await newShop();
+    const other = await newShop();
+    const acme = await data.suppliers.create({ name: "Acme Trading", leadTimeDays: 9 });
+    const theirs = await other.suppliers.create({ name: "Other Co" });
+    await data.supplierItems.set({ supplierId: acme.id, inventoryItemId: ITEM_1 });
+    await other.supplierItems.set({ supplierId: theirs.id, inventoryItemId: ITEM_1 });
+
+    const links = await data.supplierItems.listAll();
+    assert.equal(links.length, 1);
+    assert.deepEqual(links[0].supplier, { id: acme.id, name: "Acme Trading", leadTimeDays: 9 });
+    assert.equal((await other.supplierItems.listAll())[0].supplier.name, "Other Co");
+  });
+
   test("set creates a link with defaults, then updates it", async () => {
     const data = await newShop();
     const acme = await data.suppliers.create({ name: "Acme Trading" });

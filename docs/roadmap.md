@@ -41,7 +41,7 @@ These apply to every milestone. A change that breaks one needs a decision record
 
 ## M3 · Reorder
 1. Suggestion logic with open, unshipped PO quantities counted as on order (tests for partial and full receipt).
-2. Reorder page grouped by supplier, editable quantities, CSV export for Shopify's PO import.
+2. Reorder page grouped by supplier, editable quantities, CSV export for Shopify's PO import. Sales come from a file the merchant uploads (`docs/decisions/0004-reorder-sales-from-a-file.md`).
 3. CSV download on every list page (purchase orders, suppliers, invoice check results), per principle 2.
 
 ## Later

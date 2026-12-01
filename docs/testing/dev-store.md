@@ -275,9 +275,38 @@ Each list page has a download button. Open each file in a spreadsheet app and in
 - The text editor shows commas between cells and quotes around a name that has a comma, such as
   `"Smith, Jones"`.
 
-## Reorder: stock on order
-There is no Reorder page yet; it comes with the page grouped by supplier. When it exists, its "On order" column
-should show, with the purchase orders above:
+## Reorder
+Open **Reorder** in the app menu. Make a file `sales.csv` with these rows (synthetic numbers):
+
+```
+SKU,Units sold
+<Packing Tape's SKU>,30
+<Glass Jar 250 ml's SKU>,60
+<Jute Twine Roll's SKU>,0
+```
+
+Upload it with "Days the file covers" 30 and "Days of stock to cover" 30, then **Suggest quantities**.
+
+- The banner reads "Read 3 sales rows", then how many items have enough stock and how many have no sales in
+  the file (every other tracked item).
+- Only items with a suggestion above 0 are listed, grouped: saved suppliers first, then product vendors
+  (marked "product vendor, not a saved supplier"), then "No supplier", each by name.
+- Each row explains itself, e.g. "Sold 60 in 30 days (2.00 a day); needs 88 for 14 days' lead time (default)
+  + 30 days' cover; has N available, N incoming, 12 on order → … units". Check the numbers against the item's
+  stock in Shopify: Available is summed over locations, units in transit show as "(+N in transit)".
+- Lead time: give the jar's supplier a lead time of 10 days on the Suppliers page and upload again: the row
+  says "10 days (supplier)". Set the item's own lead time on the supplier's items page: "(item)" wins. With a
+  pack size of 24 the suggestion is a multiple of 24 and the row says "rounded up to packs of 24".
+- Type a quantity in one row, leave the others empty, and click **Download purchase order (CSV)**: the file
+  `reorder-<supplier>-<today>.csv` has the columns SKU, Supplier SKU, Product, Quantity, Cost, your quantity
+  on that row and the suggestion on the others. A row set to 0 is left out; all rows at 0 show "nothing to
+  download". Typing `1.5` or `-1` shows the whole-number message.
+- Not checked yet: whether Shopify's purchase order screen imports this file as it is. Note what it asks for.
+- A file without a SKU or units column shows "The file needs a SKU column and a units sold column".
+- A file over 5 MB, or days outside 1–365 (cover 0–365), shows its message and reads nothing from Shopify.
+
+### Stock on order
+The "On order" column, with the purchase orders above:
 
 | Item | On order | Why |
 |---|---|---|

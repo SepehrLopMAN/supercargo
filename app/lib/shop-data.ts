@@ -723,6 +723,15 @@ export function shopData(
       });
     },
 
+    /** Every item link of the shop, with its supplier's name and lead time. */
+    listAll() {
+      return db.supplierItem.findMany({
+        where: { shopId },
+        include: { supplier: { select: { id: true, name: true, leadTimeDays: true } } },
+        orderBy: { inventoryItemId: "asc" },
+      });
+    },
+
     getByInventoryItem(inventoryItemId: string) {
       return db.supplierItem.findFirst({ where: { shopId, inventoryItemId } });
     },
