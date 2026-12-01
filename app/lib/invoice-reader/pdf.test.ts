@@ -2,8 +2,16 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { strToU8 } from "fflate";
 import { pngSize } from "./image-size.ts";
-import { PdfError, readPdfText, renderPdfPages } from "./pdf.ts";
+import { assetFolder, PdfError, readPdfText, renderPdfPages } from "./pdf.ts";
 import { textPdf } from "./test-fixtures.ts";
+
+describe("assetFolder", () => {
+  test("ends in a forward slash with no backslashes, on every platform", () => {
+    const folder = assetFolder("cmaps");
+    assert.ok(folder.endsWith("/cmaps/"));
+    assert.ok(!folder.includes("\\"));
+  });
+});
 
 describe("readPdfText", () => {
   test("returns the words with top-down positions", async () => {

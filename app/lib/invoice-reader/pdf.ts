@@ -29,8 +29,14 @@ export class PdfError extends Error {
 
 const require = createRequire(import.meta.url);
 
-function assetFolder(name: string): string {
-  return join(dirname(require.resolve("pdfjs-dist/package.json")), name) + sep;
+/**
+ * A pdf.js support folder in node_modules. pdf.js requires these paths to end in "/" and reads
+ * them with fs, which accepts forward slashes on every platform, so Windows separators are
+ * turned into "/" too.
+ */
+export function assetFolder(name: string): string {
+  const folder = join(dirname(require.resolve("pdfjs-dist/package.json")), name);
+  return folder.split(sep).join("/") + "/";
 }
 
 async function openPdf(bytes: Uint8Array) {
