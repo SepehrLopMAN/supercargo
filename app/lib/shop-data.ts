@@ -1132,6 +1132,57 @@ export function shopData(
     },
 
     /**
+     * Approves an invoice that was read: stamps who approved it and when (which starts the
+     * file's retention period) and writes the decisions' summary to the audit log. After this
+     * the invoice can't be changed or deleted. The caller checks that every difference has a
+     * decision (invoice-approve.ts).
+     */
+    async approve(
+      id: string,
+      summary: Prisma.InputJsonValue,
+      now: Date = new Date(),
+    ): Promise<Invoice> {
+      return write("The invoice could not be approved", async (tx) => {
+        const before = await requireInvoice(tx, id);
+        if (before.status !== "read" && before.status !== "reviewed") {
+          throw new ValidationError(
+            "status",
+            before.status === "approved"
+              ? "This invoice is already approved"
+              : "Read the invoice first",
+          );
+        }
+        const invoice = await tx.invoice.update({
+          where: { id, shopId },
+          data: { status: "approved", approvedAt: now, approvedBy: actor },
+        });
+        await writeAudit(tx, {
+          action: "invoice.approve",
+          entityType: "Invoice",
+          entityId: id,
+          before: { status: before.status },
+          after: { status: invoice.status, approvedAt: now.toISOString(), summary },
+        });
+        return invoice;
+      });
+    },
+
+    /** Invoices not approved yet, oldest first, for the home page; at most `limit`. */
+    async listWaiting(limit: number) {
+      const where = { shopId, status: { in: ["uploaded", "read", "reviewed"] } };
+      const [invoices, total] = await Promise.all([
+        db.invoice.findMany({
+          where,
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          take: limit,
+          select: { id: true, status: true, purchaseOrderName: true, fileName: true, createdAt: true },
+        }),
+        db.invoice.count({ where }),
+      ]);
+      return { invoices, total };
+    },
+
+    /**
      * Moves the invoice to another status. Approval stamps `approvedAt`, which starts the
      * file's retention period; leaving "approved" clears it.
      */

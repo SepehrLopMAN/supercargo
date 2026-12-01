@@ -12,7 +12,10 @@ import {
   useNavigation,
   useRouteError,
 } from "react-router";
+import { useState } from "react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
+import { approveInvoice, closingView, supplierEmailFor } from "../lib/invoice-approve";
+import type { ClosingView } from "../lib/invoice-approve";
 import { localInvoiceReader } from "../lib/invoice-reader";
 import {
   decideOnFlag,
@@ -68,6 +71,21 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     ...sources(shopData, graphql),
     reportFailure: logLoadFailure,
   });
+  let closing: ClosingView | null = null;
+  if (page.state === "ready") {
+    const input = {
+      invoiceNo: page.values.header.invoiceNo,
+      invoiceDate: page.values.header.invoiceDate,
+      purchaseOrderName: invoice.purchaseOrderName,
+      lines: page.values.lines,
+      review: page.review,
+    };
+    const email =
+      page.review.disputedFlags > 0
+        ? supplierEmailFor(page.supplierName, await shopData.suppliers.listWithAliases())
+        : null;
+    closing = closingView(input, email);
+  }
   return {
     invoice: {
       id: invoice.id,
@@ -75,12 +93,14 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       fileName: invoice.fileName,
       purchaseOrderName: invoice.purchaseOrderName,
       hasFile: invoice.storageKey !== null,
+      approvedOn: invoice.approvedAt?.toISOString().slice(0, 10) ?? null,
     },
     page,
+    closing,
   };
 };
 
-// Three forms post here, told apart by `intent`: "read", "save" and "decide".
+// Four forms post here, told apart by `intent`: "read", "save", "decide" and "approve".
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const { data: shopData, graphql } = await authenticateShop(request);
   const id = params.id;
@@ -132,6 +152,14 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
           flagKey: String(form.get("flagKey") ?? ""),
           error: result.error,
         },
+        { status: 400 },
+      );
+    }
+    if (intent === "approve") {
+      const result = await approveInvoice(shopData.invoices, id, src);
+      if (result.ok) return { kind: "approve" as const, ok: true as const };
+      return data(
+        { kind: "other" as const, ok: false as const, error: result.error },
         { status: 400 },
       );
     }
@@ -382,8 +410,128 @@ const PAIRED_BY = {
   description: "matched by description",
 } as const;
 
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied("yes");
+    } catch {
+      setCopied("failed");
+    }
+  }
+  return (
+    <s-stack direction="inline" gap="small-200" alignItems="center">
+      <s-button onClick={copy}>Copy text</s-button>
+      {copied === "yes" ? <s-text color="subdued">Copied</s-text> : null}
+      {copied === "failed" ? (
+        <s-text tone="critical">Copying was blocked: select the text and copy it.</s-text>
+      ) : null}
+    </s-stack>
+  );
+}
+
+function Closing({
+  closing,
+  approvedOn,
+  currency,
+}: {
+  closing: ClosingView;
+  approvedOn: string | null;
+  currency: string;
+}) {
+  const navigation = useNavigation();
+  const approving =
+    navigation.state === "submitting" &&
+    navigation.formData?.get("intent") === "approve";
+  return (
+    <>
+      <s-section heading={approvedOn ? "Approved" : "Approve"}>
+        {approvedOn ? (
+          <s-paragraph>
+            {`Approved on ${approvedOn}. The invoice is locked; the file is deleted 30 days after approval and its lines are kept.`}
+          </s-paragraph>
+        ) : closing.openFlags > 0 ? (
+          <s-paragraph>
+            {closing.openFlags === 1
+              ? "Accept or dispute the last open difference above, then approve."
+              : `Accept or dispute each difference above, then approve: ${closing.openFlags} are still open.`}
+          </s-paragraph>
+        ) : (
+          <Form method="post">
+            <s-stack gap="base">
+              <s-paragraph>
+                Every difference has a decision. Approving locks the invoice
+                and records who approved it. Nothing is changed in Shopify.
+              </s-paragraph>
+              <input type="hidden" name="intent" value="approve" />
+              <s-button type="submit" variant="primary" loading={approving}>
+                Approve invoice
+              </s-button>
+            </s-stack>
+          </Form>
+        )}
+      </s-section>
+
+      {closing.costChanges.length > 0 ? (
+        <s-section heading="Unit costs to update in Shopify">
+          <s-stack gap="base">
+            <s-paragraph>
+              You accepted these prices. The app does not change costs in
+              Shopify: update each item&apos;s cost on its product page.
+            </s-paragraph>
+            <s-table>
+              <s-table-header-row>
+                <s-table-header listSlot="primary">Item</s-table-header>
+                <s-table-header listSlot="secondary">SKU</s-table-header>
+                <s-table-header listSlot="labeled">Cost on the order</s-table-header>
+                <s-table-header listSlot="labeled">Accepted price</s-table-header>
+              </s-table-header-row>
+              <s-table-body>
+                {closing.costChanges.map((change) => (
+                  <s-table-row key={`${change.item}:${change.sku ?? ""}:${change.to}`}>
+                    <s-table-cell>{change.item}</s-table-cell>
+                    <s-table-cell>{change.sku ?? "–"}</s-table-cell>
+                    <s-table-cell>{money(change.from, currency)}</s-table-cell>
+                    <s-table-cell>{money(change.to, currency)}</s-table-cell>
+                  </s-table-row>
+                ))}
+              </s-table-body>
+            </s-table>
+          </s-stack>
+        </s-section>
+      ) : null}
+
+      {closing.dispute ? (
+        <s-section heading="Dispute summary for the supplier">
+          <s-stack gap="base">
+            <s-paragraph>
+              {closing.dispute.emailKnown
+                ? "Ready to send. Copy it, or open it in your own email app."
+                : "Ready to send. No email is saved for this supplier, so add the address in your email app."}
+              {closing.dispute.bodyIncluded
+                ? ""
+                : " The text is too long for an email link: copy it and paste it into the message."}
+            </s-paragraph>
+            <s-text type="strong">{closing.dispute.subject}</s-text>
+            <pre style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0 }}>
+              {closing.dispute.body}
+            </pre>
+            <s-stack direction="inline" gap="base">
+              <CopyButton text={`${closing.dispute.subject}\n\n${closing.dispute.body}`} />
+              <s-button href={closing.dispute.mailto} target="_blank">
+                Send from your email
+              </s-button>
+            </s-stack>
+          </s-stack>
+        </s-section>
+      ) : null}
+    </>
+  );
+}
+
 export default function InvoiceReview() {
-  const { invoice, page } = useLoaderData<typeof loader>();
+  const { invoice, page, closing } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
   const navigation = useNavigation();
   const reading =
@@ -404,6 +552,9 @@ export default function InvoiceReview() {
         Invoices
       </s-link>
       {otherError ? <s-banner tone="critical">{otherError}</s-banner> : null}
+      {result?.kind === "approve" && result.ok ? (
+        <s-banner tone="success">The invoice is approved.</s-banner>
+      ) : null}
       {result?.kind === "read" && result.ok ? (
         <s-banner tone={result.warnings.length > 0 ? "warning" : "success"}>
           {result.method === "none"
@@ -576,6 +727,13 @@ export default function InvoiceReview() {
               ) : null}
             </s-stack>
           </s-section>
+          {closing ? (
+            <Closing
+              closing={closing}
+              approvedOn={invoice.approvedOn}
+              currency={page.review.currency}
+            />
+          ) : null}
         </>
       ) : null}
 

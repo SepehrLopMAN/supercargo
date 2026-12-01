@@ -133,6 +133,7 @@ describe("toInvoiceRow", () => {
     storageKey: "s/x",
     fileDeletedAt: null,
     approvedAt: null,
+    approvedBy: null,
     createdAt: new Date("2026-11-20T23:30:00Z"),
     updatedAt: new Date("2026-11-20T23:30:00Z"),
   };

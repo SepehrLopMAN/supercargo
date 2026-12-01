@@ -239,6 +239,24 @@ Also: a scanned or photographed invoice marks its weaker lines "Check: read with
 for draft order B shows "The order is still a draft in Shopify"; `AuditEntry` has `invoice.file.read`,
 `invoice.read`, `invoice.correct`, `invoice.decision` and `invoice.status` entries.
 
+### Approve and dispute summary
+Continue with the review above in the state where every difference has a decision (tape accepted, twine and
+bubble wrap disputed, open differences 0). Save Kestrel Supply with an email address on the Suppliers page first.
+
+| Do | Expected |
+|---|---|
+| Open the Home page before approving | "1 invoice is waiting for a check" (more if other invoices are not approved), with the file name linking to the review page, purchase order A, the upload day and "Ready to approve" ("Read the invoice" for an uploaded one, "Decide on the differences" for a read one) |
+| On the review page with a difference still open | The "Approve" section says how many are still open; there is no approve button |
+| With every difference decided | **Approve invoice** button, text "Nothing is changed in Shopify" |
+| "Unit costs to update in Shopify" | One row: Packing Tape, its SKU, A's cost and the accepted price (cost + 0.50). Nothing changes in the admin |
+| "Dispute summary for the supplier" | Subject "Invoice for purchase order <A's name>: disputed lines"; the text lists "1. Jute Twine Roll (SKU …): Billed for 6, 3 accepted. Overbilled: …" with "3 still missing" under it, "2. Bubble Wrap Roll: Billed 5, but not on the order…" with "Not ordered", then "Amount in dispute: …" |
+| Press **Copy text** | "Copied"; pasting gives the subject, a blank line and the text |
+| Press **Send from your email** | The mail app opens a new message to Kestrel Supply's email with that subject and text. Without a saved email the "To" field is empty and the page says so |
+| Press **Approve invoice** | Banner "The invoice is approved"; the section reads "Approved on <today>…"; the decision buttons and the values form are read-only; the Invoices page shows "Approved" and no delete button; Home no longer lists it |
+| Prisma Studio | `Invoice.approvedBy` is `user:<your staff id>`; `AuditEntry` has `invoice.approve` with the summary (accepted 1, disputed 2, amount in dispute, the cost change) |
+
+Not built yet: writing the accepted unit cost to Shopify. The list above is for updating costs by hand.
+
 Retention can't be waited for by hand. To see it, set one invoice's `status` to `approved` and its
 `approvedAt` to a date more than 30 days ago in Prisma Studio, then reload the Invoices page: the row stays,
 shows "file deleted on <today>", its file is gone from the folder and `AuditEntry` has `invoice.file.delete`.

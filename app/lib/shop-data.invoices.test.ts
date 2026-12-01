@@ -612,3 +612,64 @@ describe("invoices.decide", () => {
     assert.equal((await owner.invoices.get(invoice.id))?.decisions.length, 1);
   });
 });
+
+describe("invoices.approve", () => {
+  const summary = { accepted: 1, disputed: 0, amountInDispute: "0", currency: "EUR", costChanges: [] };
+
+  test("approves a read invoice: who and when, audited with the summary, then locked", async () => {
+    const data = await newShop();
+    const invoice = await upload(data);
+    await data.invoices.saveValues(
+      invoice.id,
+      { header: HEADER, lines: [readLine("Jar", "10")] },
+      "invoice.read",
+    );
+    const at = new Date("2026-11-20T10:00:00Z");
+    const approved = await data.invoices.approve(invoice.id, summary, at);
+    assert.equal(approved.status, "approved");
+    assert.equal(approved.approvedAt?.toISOString(), at.toISOString());
+    assert.equal(approved.approvedBy, "user:7");
+    const [entry] = await data.audit.list({ entityId: invoice.id });
+    assert.equal(entry.action, "invoice.approve");
+    assert.equal(entry.actor, "user:7");
+    assert.deepEqual(entry.before, { status: "read" });
+    assert.deepEqual(entry.after, { status: "approved", approvedAt: at.toISOString(), summary });
+
+    await assert.rejects(data.invoices.approve(invoice.id, summary), /already approved/);
+    await assert.rejects(
+      data.invoices.saveValues(invoice.id, { header: HEADER, lines: [] }, "invoice.correct"),
+      /approved invoice/,
+    );
+    await assert.rejects(data.invoices.remove(invoice.id), /approved invoice/);
+  });
+
+  test("refuses an invoice that was not read, and another shop's invoice", async () => {
+    const data = await newShop();
+    const other = await newShop();
+    const invoice = await upload(data);
+    await assert.rejects(data.invoices.approve(invoice.id, summary), /Read the invoice first/);
+    await assert.rejects(other.invoices.approve(invoice.id, summary), NotFoundError);
+    assert.equal((await data.invoices.get(invoice.id))?.status, "uploaded");
+    assert.deepEqual(await other.audit.list(), []);
+  });
+});
+
+describe("invoices.listWaiting", () => {
+  test("lists this shop's invoices not approved yet, oldest first, with the full count", async () => {
+    const data = await newShop();
+    const other = await newShop();
+    const first = await upload(data, "A.pdf");
+    const second = await upload(data, "B.pdf");
+    const third = await upload(data, "C.pdf");
+    await upload(other, "D.pdf");
+    await data.invoices.saveValues(third.id, { header: HEADER, lines: [] }, "invoice.read");
+    await data.invoices.approve(third.id, {});
+
+    const waiting = await data.invoices.listWaiting(1);
+    assert.equal(waiting.total, 2);
+    assert.deepEqual(waiting.invoices.map((i) => i.id), [first.id]);
+    const all = await data.invoices.listWaiting(10);
+    assert.deepEqual(all.invoices.map((i) => i.fileName), ["A.pdf", "B.pdf"]);
+    assert.ok(all.invoices.every((i) => i.id !== second.id || i.status === "uploaded"));
+  });
+});

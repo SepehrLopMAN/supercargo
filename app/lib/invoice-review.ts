@@ -256,6 +256,8 @@ export interface StoredDecision {
 export interface ReviewFlag {
   /** "<invoice line id>:<kind>" or "invoice:<kind>". */
   key: string;
+  /** The kind of difference, e.g. "price_differs" or "not_on_order". */
+  kind: string;
   /** The numbers the flag stands for; a decision applies only while they are the same. */
   values: string;
   /** The invoice line it is about; null for the invoice as a whole. */
@@ -404,6 +406,7 @@ function makeFlag(
   const values = JSON.stringify(valuesObject);
   return {
     key,
+    kind: key.slice(key.lastIndexOf(":") + 1),
     values,
     lineId,
     text: flagText,

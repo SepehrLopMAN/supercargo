@@ -1,7 +1,7 @@
 // Run: node --test app/lib/home.test.ts
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { SUPPLIERS_SHOWN, buildHomePage, loadHomePage } from "./home.ts";
+import { INVOICES_SHOWN, SUPPLIERS_SHOWN, buildHomePage, loadHomePage } from "./home.ts";
 import type { OpenOrder, SupplierSummary } from "./home.ts";
 import type { OpenOrderSources, OpenOrdersResult } from "./open-orders.ts";
 import { ShopifyAccessError } from "./shopify/client.ts";
@@ -33,6 +33,59 @@ function found(
   return { ok: true, openOrders, checked, unchecked };
 }
 
+function waiting(id: string, status: string, day: string) {
+  return {
+    id,
+    status,
+    purchaseOrderName: `#PO-${id}`,
+    fileName: `${id}.pdf`,
+    createdAt: new Date(`${day}T08:00:00Z`),
+  };
+}
+
+describe("buildHomePage: invoices waiting", () => {
+  test("lists each invoice with the step it waits for, and counts the ones not shown", () => {
+    const home = buildHomePage([supplier("s1", "Acme")], found([]), {
+      invoices: [
+        waiting("i1", "uploaded", "2026-11-01"),
+        waiting("i2", "read", "2026-11-02"),
+        waiting("i3", "reviewed", "2026-11-03"),
+      ],
+      total: 14,
+    });
+    assert.deepEqual(home.invoicesWaiting, [
+      { id: "i1", purchaseOrderName: "#PO-i1", fileName: "i1.pdf", uploadedOn: "2026-11-01", next: "Read the invoice" },
+      { id: "i2", purchaseOrderName: "#PO-i2", fileName: "i2.pdf", uploadedOn: "2026-11-02", next: "Decide on the differences" },
+      { id: "i3", purchaseOrderName: "#PO-i3", fileName: "i3.pdf", uploadedOn: "2026-11-03", next: "Ready to approve" },
+    ]);
+    assert.equal(home.invoicesWaitingTotal, 14);
+    assert.equal(home.nothingFound, false);
+  });
+
+  test(`shows at most ${INVOICES_SHOWN}`, () => {
+    const many = Array.from({ length: INVOICES_SHOWN + 2 }, (_, i) =>
+      waiting(`i${i}`, "read", "2026-11-01"),
+    );
+    const home = buildHomePage([supplier("s1", "Acme")], found([]), { invoices: many, total: many.length });
+    assert.equal(home.invoicesWaiting.length, INVOICES_SHOWN);
+    assert.equal(home.invoicesWaitingTotal, INVOICES_SHOWN + 2);
+  });
+
+  test("loadHomePage asks for the first invoices waiting", async () => {
+    const limits: number[] = [];
+    const home = await loadHomePage({
+      listSuppliers: async () => [supplier("s1", "Acme")],
+      listWaitingInvoices: async (limit) => {
+        limits.push(limit);
+        return { invoices: [waiting("i1", "reviewed", "2026-11-05")], total: 1 };
+      },
+      orders: noOrders(),
+    });
+    assert.deepEqual(limits, [INVOICES_SHOWN]);
+    assert.equal(home.invoicesWaiting[0].next, "Ready to approve");
+  });
+});
+
 describe("buildHomePage", () => {
   test("nothing found when every supplier has an email and no placed order is waiting", () => {
     const home = buildHomePage(
@@ -43,6 +96,8 @@ describe("buildHomePage", () => {
       noSuppliers: false,
       suppliersMissingEmail: [],
       suppliersMissingEmailTotal: 0,
+      invoicesWaiting: [],
+      invoicesWaitingTotal: 0,
       openOrders: [],
       ordersChecked: 2,
       ordersUnchecked: 0,
@@ -173,6 +228,7 @@ describe("loadHomePage", () => {
     };
     const home = await loadHomePage({
       listSuppliers: async () => [supplier("s1", "Acme", null)],
+      listWaitingInvoices: async () => ({ invoices: [], total: 0 }),
       orders,
     });
     assert.equal(home.suppliersMissingEmailTotal, 1);
@@ -184,6 +240,7 @@ describe("loadHomePage", () => {
     const reports: string[] = [];
     const home = await loadHomePage({
       listSuppliers: async () => [supplier("s1", "Acme", null)],
+      listWaitingInvoices: async () => ({ invoices: [], total: 0 }),
       orders: {
         ...noOrders(),
         listSummaries: async () => {
@@ -205,6 +262,7 @@ describe("loadHomePage", () => {
         listSuppliers: async () => {
           throw new TypeError("bug");
         },
+        listWaitingInvoices: async () => ({ invoices: [], total: 0 }),
         orders: noOrders(),
       }),
       TypeError,
@@ -213,6 +271,7 @@ describe("loadHomePage", () => {
     await assert.rejects(
       loadHomePage({
         listSuppliers: async () => [],
+        listWaitingInvoices: async () => ({ invoices: [], total: 0 }),
         orders: {
           ...noOrders(),
           listSummaries: async () => {

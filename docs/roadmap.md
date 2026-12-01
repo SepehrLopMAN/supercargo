@@ -34,7 +34,9 @@ These apply to every milestone. A change that breaks one needs a decision record
    text layer, open-source OCR for scans, manual entry as the fallback). An AI reader is an optional later
    implementation, never required (decision 0003).
 4. Review screen: differences per line, a decision per flag, approve.
-5. Approve: unit-cost update (adds the needed write scope), audit entry.
+5. Approve: audit entry, dispute summary for the supplier (copy and `mailto:`), accepted price changes listed
+   as unit costs to update. Writing those costs to Shopify (the `write_inventory` scope, approved on a screen
+   that shows each change) is the remaining step.
 6. Accuracy harness: synthetic invoices with known answers; reports line accuracy per reader.
 
 ## M3 · Reorder

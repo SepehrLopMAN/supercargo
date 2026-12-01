@@ -185,6 +185,20 @@ The summary shows open differences and the amount in dispute: per line the large
 quantity and price differences overlap), plus whole-invoice differences. With nothing open the invoice is
 `reviewed`; reopening a difference moves it back to `read`. Shopify is only read; nothing is written there.
 
+**Approve and dispute** (`app/lib/invoice-approve.ts`). **Approve invoice** re-runs the match and approves only
+when no difference is open (a decision on numbers that changed since no longer counts). The data layer sets
+`approved`, `approvedAt` and `approvedBy` (the audit actor) in one transaction with an `invoice.approve` audit
+entry that holds the summary: accepted and disputed counts, the amount in dispute and the accepted price changes.
+An approved invoice can't be corrected, decided on or deleted, and its file's 30-day retention starts. The page
+lists the accepted price changes as unit costs to update in Shopify by hand; the app writes nothing to Shopify
+yet. With any disputed difference it shows a ready-to-send message for the supplier (each disputed line with its
+numbers and note, then the amount in dispute), a copy button and a `mailto:` link addressed to the saved
+supplier whose name or other spelling matches the order's supplier. No email is sent by the app. The body is
+left out of the link above 1,800 characters, and the page asks the merchant to paste the copied text.
+
+**Home: invoices waiting.** Home lists up to 10 invoices not approved yet, oldest first, with the step each waits
+for (read, decide, approve) and the total count.
+
 **File storage and retention.** `app/lib/file-storage.ts` defines `FileStorage` (`put`, `get`, `delete`,
 `deleteShop`). The app uses `localDiskStorage` on the folder in `INVOICE_STORAGE_DIR`, by default
 `uploads/invoices` in the working directory (ignored by git). Keys are `<shopId>/<random UUID>`, made by the

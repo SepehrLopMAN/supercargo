@@ -17,6 +17,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { data: shopData, graphql } = await authenticateShop(request);
   return loadHomePage({
     listSuppliers: () => shopData.suppliers.list(),
+    listWaitingInvoices: (limit) => shopData.invoices.listWaiting(limit),
     // Open orders of any age: the list without lines, then a few orders checked per load.
     orders: {
       listSummaries: () => listPurchaseOrderSummaries(graphql),
@@ -122,6 +123,47 @@ function MissingEmails({ home }: { home: HomePage }) {
   );
 }
 
+function WaitingInvoices({ home }: { home: HomePage }) {
+  const hidden = home.invoicesWaitingTotal - home.invoicesWaiting.length;
+  return (
+    <s-section
+      heading={`${plural(home.invoicesWaitingTotal, "invoice is", "invoices are")} waiting for a check`}
+    >
+      <s-table>
+        <s-table-header-row>
+          <s-table-header listSlot="primary">Invoice</s-table-header>
+          <s-table-header listSlot="secondary">Purchase order</s-table-header>
+          <s-table-header listSlot="labeled">Uploaded on</s-table-header>
+          <s-table-header listSlot="inline">Next step</s-table-header>
+        </s-table-header-row>
+        <s-table-body>
+          {home.invoicesWaiting.map((invoice) => (
+            <s-table-row key={invoice.id}>
+              <s-table-cell>
+                <s-link
+                  href={`/app/invoices/${invoice.id}`}
+                  accessibilityLabel={`Open the invoice ${invoice.fileName}`}
+                >
+                  {invoice.fileName}
+                </s-link>
+              </s-table-cell>
+              <s-table-cell>{invoice.purchaseOrderName}</s-table-cell>
+              <s-table-cell>{invoice.uploadedOn}</s-table-cell>
+              <s-table-cell>{invoice.next}</s-table-cell>
+            </s-table-row>
+          ))}
+        </s-table-body>
+      </s-table>
+      {hidden > 0 ? (
+        <s-paragraph>
+          {`And ${hidden} more. `}
+          <s-link href="/app/invoices">See all invoices</s-link>
+        </s-paragraph>
+      ) : null}
+    </s-section>
+  );
+}
+
 function OpenOrders({ home }: { home: HomePage }) {
   return (
     <s-section
@@ -192,6 +234,7 @@ export default function Home() {
       {home.suppliersMissingEmailTotal > 0 ? (
         <MissingEmails home={home} />
       ) : null}
+      {home.invoicesWaitingTotal > 0 ? <WaitingInvoices home={home} /> : null}
       {home.openOrders.length > 0 ? <OpenOrders home={home} /> : null}
       {!home.nothingFound && home.ordersUnchecked > 0 ? (
         <UncheckedOrders home={home} />
