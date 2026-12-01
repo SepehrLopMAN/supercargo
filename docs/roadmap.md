@@ -1,6 +1,8 @@
 # Roadmap
 
-Each item becomes one issue and one PR. Order matters: later milestones build on the shared core.
+Each item became one issue and one pull request. Order mattered: later milestones build on the shared core.
+
+**Status:** M0 to M3 are complete; that is the MVP. Nothing under "Later" is built.
 
 ## Product principles
 These apply to every milestone. A change that breaks one needs a decision record in `docs/decisions/`.
@@ -45,6 +47,9 @@ These apply to every milestone. A change that breaks one needs a decision record
 3. CSV download on every list page (purchase orders, suppliers, invoice check results), per principle 2.
 
 ## Later
-- Supplier dispatch (was M4): one-time confirmation link for a purchase order, and sending the order from the
-  merchant's own email. Deferred per principle 1; it is picked up only if merchants ask for it.
-- Postgres and hosting, billing, App Store listing requirements. These need decisions outside the code.
+Not built; possible next steps:
+- Supplier dispatch: a one-time confirmation link for a purchase order, and sending the order from the
+  merchant's own email. Deferred per principle 1.
+- An optional AI invoice reader for unusual layouts, as another implementation of the reader interface
+  (decision 0003). The local reader stays the default.
+- Postgres, hosting, billing and the App Store listing requirements.

@@ -8,9 +8,8 @@ Shopify admin (browser)            App server (Node, React Router)            Ou
                                     invoice reader: CSV/XLSX, PDF text, OCR (in the app, no outside service)
                                     Prisma: SQLite in dev, Postgres later
                                     webhooks (HMAC): uninstall, compliance
-                                    public supplier page (one-time token)   ◀── supplier
-                         ──GraphQL──▶ Shopify Admin API 2026-10: products, inventory, purchase orders,
-                                      transfers and shipments (received quantities), orders (sales counts)
+                         ──GraphQL──▶ Shopify Admin API 2026-10: products, inventory (and unit cost, the
+                                      only write), purchase orders, transfers and shipments (received quantities)
 ```
 
 ## Data model
@@ -22,11 +21,9 @@ Ours (every table has `shopId`):
 | Supplier | name, email, leadTimeDays | Shopify has no supplier emails |
 | SupplierAlias | supplierId, name | Other spellings of a supplier's name (vendor field, PO supplier name), stored normalised; one spelling maps to one supplier per shop |
 | SupplierItem | supplierId, inventoryItemId, supplierSku, packSize, leadTimeOverrideDays | One supplier per inventory item for now |
-| Invoice | purchaseOrderId, purchaseOrderName, status, invoiceNo, invoiceDate, currency, subtotal/tax/shipping/total, fileName, fileType, fileSize, storageKey, approvedAt, fileDeletedAt | `status`: uploaded, read, reviewed, approved. The file is in file storage under `storageKey`; null once deleted |
+| Invoice | purchaseOrderId, purchaseOrderName, status, invoiceNo, invoiceDate, currency, subtotal/tax/shipping/total, fileName, fileType, fileSize, storageKey, approvedAt, approvedBy, costsUpdatedAt, fileDeletedAt | `status`: uploaded, read, reviewed, approved. The file is in file storage under `storageKey`; null once deleted |
 | InvoiceLine | invoiceId, position, description, supplierSku, quantity, unitPrice, lineTotal, confidence, flag, poLineId | Amounts as decimal strings; `flag` is set by code only. Composite key `(invoiceId, shopId)` |
 | InvoiceDecision | invoiceId, flagKey, flagValues, decision, note | The merchant's accept or dispute on one difference the match found. Counts only while the difference shows the same numbers (`flagValues`) |
-| Dispatch | poId, status, eta, tokenHash, supplierNote, expiresAt | Only the token's hash is stored |
-| ReorderRun / ReorderLine | coverDays; dailySales, onHand, incoming, suggestedQty, finalQty | The merchant's edit is kept next to the suggestion |
 | PurchaseOrderCheck | purchaseOrderId, state, name, supplierName, date, totals, checkedAt | The receiving state of a placed purchase order as last worked out from Shopify (`waiting` or `settled`). Derived data: replaced or deleted freely, no audit entries |
 | AuditEntry | actor, action, entityType, entityId, before, after | Every write and approval; append-only |
 
@@ -285,8 +282,8 @@ function of its authenticated admin context.
   must be derived from shipments.
 - Shopify's "incoming" inventory counts a PO only once a shipment is in transit. Reorder must add open,
   unshipped PO quantities itself, or it suggests ordering the same stock twice.
-- The Order object is protected customer data. Only Reorder needs it (sales counts), which requires Shopify's
-  protected-data review before an App Store listing. Invoice check and dispatch don't.
+- The Order object is protected customer data and needs Shopify's protected-data review before an App Store
+  listing. The app avoids it: Reorder reads sales from a file the merchant exports (decision 0004).
 - The PO API is read-only, so reorder suggestions end in a CSV for Shopify's PO import.
 
 ## Invoice reading
@@ -325,14 +322,10 @@ guesses a number, and never decides whether the invoice is right. `toInvoiceInpu
 **Invoice check.** Upload invoice and pick the PO → the local invoice reader turns the file into header
 fields and lines (values it can't read stay empty) → the merchant checks and completes them → read PO lines
 and received quantities → `match()` pairs lines and sets flags (plain code) → merchant resolves each flag →
-approve → unit cost written to Shopify → audit entry.
+approve (audit entry) → confirm the unit-cost changes → unit costs written to Shopify (audit entry).
 States stored on the invoice: uploaded → read → reviewed → approved. Approval starts the file's 30-day
 retention period (the file is deleted, the lines are kept). Nothing changes in
 Shopify without approval, even on a perfect match.
-
-**Supplier dispatch.** Merchant sends a PO → server reads it, creates a random token (hash stored, 30-day
-expiry) → email with the link → supplier confirms, confirms with changes, or declines, with an ETA.
-States: Sent → Opened → Confirmed | Changed | Declined; Sent → Overdue (3 days); Sent → Expired (30 days).
 
 **Reorder.** Load stock per location, incoming, open PO quantities and the sales from the merchant's file (see `docs/decisions/0004-reorder-sales-from-a-file.md`) → per item:
 `suggested = ceil(dailySales × (leadTime + coverDays) − (onHand + incoming + onOrder))`, rounded up to the pack
